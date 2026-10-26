@@ -25,7 +25,7 @@ from ..core.llm import (LLMNotConfigured, ProviderResponseError,
 from ..core.utils import detect_lang
 from ..pipeline.embed import embed_query
 from ..pipeline.vectorstore import get_store
-from . import memory_cache, prompts, web_search
+from . import memory_cache, prompts, web_search, forms
 
 log = logging.getLogger(__name__)
 
@@ -301,23 +301,27 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
         return {"type": "budget", "lang": lang}
 
     # 2) Exact memory match — free, no embedding/LLM.
+    matched_forms = forms.match(question)
+    form_clarification = forms.scholarship_clarification(question)
     mem = memory_cache.lookup_exact(question)
-    if mem and answer_style != "voice":
+    if mem and answer_style != "voice" and not matched_forms and not form_clarification:
         return {"type": "memory", "lang": mem["lang"] or lang, "mem": mem}
 
     # 3) Conversation memory: rewrite follow-ups into standalone queries so
     #    retrieval knows what «التنافس؟» refers to.
     history = _build_history(session_token)
     search_q = _condense_question(question, history)
+    matched_forms = forms.match(search_q) or matched_forms
+    form_clarification = forms.scholarship_clarification(search_q)
     if search_q != question:
         mem = memory_cache.lookup_exact(search_q)
-        if mem and answer_style != "voice":
+        if mem and answer_style != "voice" and not matched_forms and not form_clarification:
             return {"type": "memory", "lang": mem["lang"] or lang, "mem": mem}
 
     # 4) Embed once, reuse for semantic-memory AND retrieval.
     query_embedding = embed_query(search_q)
     mem = memory_cache.lookup_semantic(search_q, query_embedding)
-    if mem and answer_style != "voice":
+    if mem and answer_style != "voice" and not matched_forms and not form_clarification:
         return {"type": "memory", "lang": mem["lang"] or lang, "mem": mem}
 
     # 5) Retrieve context and assemble the prompt. Deactivated documents are
@@ -335,6 +339,10 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
     web_auto = (not web_on) and web_available and settings.WEB_SEARCH_AUTO
 
     context = prompts.build_context(hits)
+    if matched_forms:
+        context = forms.context(matched_forms, lang) + "\n\n" + context
+    if form_clarification:
+        context = form_clarification + "\n\n" + context
     system = (prompts.SYSTEM_PROMPT + prompts.style_note(answer_style)
               + (prompts.WEB_TOOL_NOTE if web_on else ""))
     messages = [
@@ -344,7 +352,8 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
     ]
     return {"type": "rag", "lang": lang, "hits": hits, "messages": messages,
             "web_on": web_on, "web_auto": web_auto, "question": question,
-            "history": history, "context": context, "answer_style": answer_style}
+            "history": history, "context": context, "answer_style": answer_style,
+            "forms": matched_forms}
 
 
 # --------------------------------------------------------------------------- #
@@ -537,13 +546,14 @@ def generate_answer(question: str, session_token: str, use_web: bool = False,
              int((time.time() - t0) * 1000))
         return {"answer": ans, "sources": [], "served_from": "error", "lang": prep["lang"]}
 
-    sources = _sources_from_hits(prep["hits"]) + _web_sources(web_sources)
+    sources = _sources_from_hits(prep["hits"]) + _web_sources(web_sources) + forms.sources(prep.get("forms", []))
     served = "web" if web_sources else "rag"
     db.bump_session(session_token)
     log_id = _log(session_token, question, ans, prep["lang"], sources, served, settings.CHAT_MODEL,
                   int((time.time() - t0) * 1000))
     return {"answer": ans, "sources": sources, "served_from": served,
-            "lang": prep["lang"], "log_id": log_id}
+            "lang": prep["lang"], "log_id": log_id,
+            "attachments": forms.attachments(prep.get("forms", []))}
 
 
 # --------------------------------------------------------------------------- #
@@ -591,7 +601,7 @@ def stream_answer(question: str, session_token: str, use_web: bool = False,
         return
 
     # RAG streaming (with the web-search agent when enabled).
-    kb_sources = _sources_from_hits(prep["hits"])
+    kb_sources = _sources_from_hits(prep["hits"]) + forms.sources(prep.get("forms", []))
     holder: dict = {"answer": "", "web_sources": []}
     acc = []
     try:
@@ -649,4 +659,5 @@ def stream_answer(question: str, session_token: str, use_web: bool = False,
     db.bump_session(session_token)
     log_id = _log(session_token, question, answer, lang, sources, served, settings.CHAT_MODEL,
                   int((time.time() - t0) * 1000))
-    yield {"type": "done", "served_from": served, "sources": sources, "log_id": log_id}
+    yield {"type": "done", "served_from": served, "sources": sources, "log_id": log_id,
+           "attachments": forms.attachments(prep.get("forms", []))}

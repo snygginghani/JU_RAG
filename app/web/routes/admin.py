@@ -20,7 +20,7 @@ from ...core import db, tokens
 from ...core.auth import (current_admin, hash_password, is_super, login_required,
                           super_required, verify_password)
 from ...core.utils import file_sha256, now_iso, to_iso
-from ...chatbot import memory_cache, speech
+from ...chatbot import memory_cache, speech, forms
 from ...pipeline.ingest import ingest_file
 from ...pipeline.vectorstore import get_store
 from ..security import csrf_protect
@@ -32,6 +32,60 @@ bp.before_request(csrf_protect)  # CSRF-guard all unsafe requests to this bluepr
 
 _ALLOWED = {"pdf", "docx", "txt", "json"}
 _ingest_lock = threading.Lock()  # serialize ingests (safer for the vector store)
+
+
+@bp.get("/forms")
+@super_required
+def forms_library():
+    items = [{**entry, "pdf_ready": bool(forms.pdf_path(entry)),
+              "knowledge_ready": forms.active(entry)} for entry in forms.catalog()]
+    return render_template("admin/forms.html", items=items)
+
+
+@bp.post("/forms/<form_id>/upload")
+@super_required
+def form_upload(form_id):
+    """Approve an intentional public PDF; never expose arbitrary uploads."""
+    import fitz
+    entry = forms.get(form_id)
+    if not entry:
+        return "Not found", 404
+    upload = request.files.get("file")
+    if not upload or not upload.filename or not upload.filename.lower().endswith(".pdf"):
+        flash("اختر ملف PDF صالحًا. / Choose a valid PDF.", "error")
+        return redirect(url_for("admin.forms_library"))
+    content = upload.read(20 * 1024 * 1024 + 1)
+    try:
+        if len(content) > 20 * 1024 * 1024 or not content.startswith(b"%PDF-"):
+            raise ValueError("invalid PDF")
+        with fitz.open(stream=content, filetype="pdf") as pdf:
+            if pdf.is_encrypted or not len(pdf):
+                raise ValueError("encrypted or empty PDF")
+            pages = len(pdf)
+    except (ValueError, RuntimeError):
+        flash("تعذّر قراءة الملف. استخدم PDF غير محمي، بحجم حتى 20 MB. / Use a readable, unencrypted PDF up to 20 MB.", "error")
+        return redirect(url_for("admin.forms_library"))
+    forms.directory().mkdir(parents=True, exist_ok=True)
+    stored = forms.directory() / f"{form_id}-{uuid4().hex[:12]}.pdf"
+    stored.write_bytes(content)
+    username = (current_admin() or {}).get("username", "admin")
+
+    def worker():
+        with _ingest_lock:
+            result = ingest_file(stored, file_type="pdf", doc_date=now_iso(),
+                                 source_label=entry["title_ar"], uploaded_by=username,
+                                 display_name=entry["title_ar"] + ".pdf")
+            if result["status"] in {"done", "skipped"}:
+                # Replace the associated knowledge only after successful ingestion.
+                forms.update(form_id, file=stored.name, doc_id=result["doc_id"],
+                             pages=pages, verified_at=now_iso()[:10])
+                old_id = entry.get("doc_id")
+                if old_id and old_id != result["doc_id"]:
+                    db.set_document_active(old_id, False)
+    threading.Thread(target=worker, daemon=True).start()
+    _audit("upload_form_pdf", target=form_id, detail="Approved public PDF; queued for Q&A ingestion")
+    flash("يجري تحليل النموذج وإضافته للمعرفة؛ سيظهر المرفق بعد اكتمال المعالجة. / Processing the PDF; it will appear after successful ingestion.", "success")
+    return redirect(url_for("admin.forms_library"))
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$")
 MIN_PASSWORD_LEN = 8

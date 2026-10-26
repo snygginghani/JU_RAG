@@ -3,20 +3,52 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from uuid import uuid4
 
-from flask import (Blueprint, Response, jsonify, render_template, request,
-                   session, stream_with_context)
+from flask import (Blueprint, Response, abort, jsonify, render_template, request,
+                   send_file, session, stream_with_context)
 
 from ...config import settings
 from ...core import db
 from ...core.utils import detect_lang
-from ...chatbot import rag, prompts, speech
+from ...chatbot import rag, prompts, speech, forms
 from ..ratelimit import allow, client_ip
 from ..security import validate_csrf
 from ...chatbot import transcription
 
 bp = Blueprint("chat", __name__)
+
+
+@bp.get("/api/forms/<form_id>")
+def form_pdf(form_id):
+    entry = forms.get(form_id)
+    if not entry or not forms.active(entry) or not (path := forms.pdf_path(entry)):
+        abort(404)
+    response = send_file(path, mimetype="application/pdf", conditional=True,
+                         as_attachment=request.args.get("download") == "1",
+                         download_name=f"{entry['id']}.pdf", max_age=0)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'self'; sandbox"
+    return response
+
+
+@bp.get("/api/forms/<form_id>/pages/<int:page>.png")
+def form_page(form_id, page):
+    entry = forms.get(form_id)
+    if not entry or not forms.active(entry) or not (path := forms.pdf_path(entry)):
+        abort(404)
+    if not 1 <= page <= 150:
+        abort(404)
+    if not allow("form-preview:" + client_ip()):
+        return jsonify(error="busy"), 429
+    try:
+        content = forms.render_page(str(path), path.stat().st_mtime_ns, page)
+    except (ValueError, RuntimeError, OSError):
+        abort(404)
+    response = send_file(BytesIO(content), mimetype="image/png")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.post("/api/voice/transcribe")

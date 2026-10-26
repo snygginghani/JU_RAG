@@ -23,6 +23,7 @@
     <span class="nav-caption">{{ t('الإدارة', 'Management') }}</span>
     <a href="{{ url_for('admin.settings_page') }}" class="{{ 'active' if ep == 'admin.settings_page' }}">{{ icon('settings') }}<span>{{ t('الإعدادات', 'Settings') }}</span></a>
     {% if current_admin and current_admin.role == 'super' %}
+    <a href="{{ url_for('admin.forms_library') }}" class="{{ 'active' if ep == 'admin.forms_library' }}">{{ icon('docs') }}<span>{{ t('نماذج الطلاب', 'Student forms') }}</span></a>
     <a href="{{ url_for('admin.admins') }}" class="{{ 'active' if ep == 'admin.admins' }}">{{ icon('users') }}<span>{{ t('المشرفون', 'Admins') }}</span></a>
     <a href="{{ url_for('admin.audit') }}" class="{{ 'active' if ep == 'admin.audit' }}">{{ icon('eye') }}<span>{{ t('سجل النشاط', 'Audit') }}</span></a>
     {% endif %}
@@ -49,6 +50,7 @@
         <h2>{{ self.page_title() }}</h2>
         <p>{% if ep == 'admin.dashboard' %}{{ t('نظرة على المعرفة والمحادثات التي تدعم طلابك.', 'A clear view of the knowledge and conversations supporting your students.') }}
         {% elif ep == 'admin.documents' %}{{ t('أضف المصادر وحدّثها، وتحكّم بما يستخدمه المساعد في إجاباته.', 'Add sources, keep them current, and choose what the assistant uses in its answers.') }}
+        {% elif ep == 'admin.forms_library' %}{{ t('نماذج رسمية يرفقها المساعد مع الإجابة المناسبة.', 'Official documents attached to the relevant assistant answers.') }}
         {% elif ep == 'admin.settings_page' %}{{ t('اضبط تجربة الطلاب، وحدود الاستخدام، وأمان حسابك.', 'Manage the student experience, usage limits, and your account security.') }}
         {% elif ep == 'admin.logs' %}{{ t('راجع الإجابات ومصادرها، واحفظ المفيد منها في الذاكرة.', 'Review answers and their sources. Save useful responses to memory.') }}
         {% elif ep == 'admin.memory' %}{{ t('إجابات راجعتها واعتمدتها للاستخدام مرة أخرى.', 'Answers you have reviewed and approved for reuse.') }}

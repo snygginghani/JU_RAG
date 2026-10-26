@@ -26,6 +26,7 @@ data/uploads/*
 data/processed/*
 data/chroma/*
 data/qa/*
+data/forms/
 data/*.db
 data/*.db-journal
 data/*.db-wal

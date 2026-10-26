@@ -1,0 +1,26 @@
+{% extends "admin/base_admin.html" %}
+{% from "_i18n.html" import t with context %}
+{% block admin_title %}{{ t('نماذج الطلاب', 'Student forms') }}{% endblock %}
+{% block page_title %}{{ t('نماذج الطلاب', 'Student forms') }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('css/forms.css') }}">{% endblock %}
+{% block admin %}
+<div class="forms-notice">{{ t('ارفع النسخة الرسمية الفارغة فقط. هذه الملفات متاحة للطلاب للعرض والتحميل، وتُحوّل إلى أسئلة وأجوبة ضمن قاعدة المعرفة.', 'Upload only official blank documents. These files become available to students for preview and download and are converted into knowledge-base Q&A.') }}</div>
+<div class="forms-library">
+{% for item in items %}
+<article class="card form-library-card">
+  <div class="form-library-heading"><span class="pdf-mark" aria-hidden="true">PDF</span><span class="tag">{{ t('متاح', 'Available') if item.pdf_ready and item.knowledge_ready else t('بانتظار ملف PDF', 'PDF needed') }}</span></div>
+  <h3>{{ item.title_ar if alang != 'en' else item.title_en }}</h3>
+  <p class="sub">{{ item.summary_ar if alang != 'en' else item.summary_en }}</p>
+  <a class="form-source" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">{{ t('المصدر الرسمي ↗', 'Official source ↗') }}</a>
+  {% if item.pdf_ready and item.knowledge_ready %}
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('chat.form_pdf', form_id=item.id) }}" target="_blank" rel="noopener">{{ t('عرض PDF', 'View PDF') }}</a>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('admin.form_upload', form_id=item.id) }}">
+    {{ csrf_field() }}
+    <div class="field"><label for="pdf-{{ item.id }}">{{ t('تحديث ملف النموذج', 'Update document') }}</label><input id="pdf-{{ item.id }}" type="file" name="file" accept="application/pdf,.pdf" required aria-describedby="pdf-help-{{ item.id }}"><small id="pdf-help-{{ item.id }}">PDF · {{ t('حتى 20 MB', 'Up to 20 MB') }}</small></div>
+    <button class="btn btn-sm" type="submit">{{ t('اعتماد ومعالجة الملف', 'Approve and process') }}</button>
+  </form>
+</article>
+{% else %}<div class="card"><p>{{ t('لم تُضف نماذج بعد. استورد قائمة النماذج المحلية أولًا.', 'No forms yet. Import a local forms manifest first.') }}</p></div>{% endfor %}
+</div>
+{% endblock %}

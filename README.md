@@ -10,6 +10,8 @@ Chat, document reading, embeddings, speech recognition, and speech synthesis use
 OpenRouter. Search providers such as Serper and Tavily use separate credentials.
 The Flask application includes a student-facing interface and a bilingual admin
 panel for documents, departments, analytics, usage costs, and access control.
+Relevant answers can also include approved PDF forms with an in-chat page preview
+and a download of the original document.
 
 > **Note on data.** This repository publishes the **engineering only**. The
 > knowledge base is built from private institutional documents, so the vector
@@ -204,6 +206,32 @@ A complete bilingual (AR/EN) back office at `/admin`:
 - **Data safety** — ingestion is incremental and content-addressed (SHA-256), so
   the store is added to, never blindly rebuilt.
 
+## PDF forms in chat
+
+An explicit local forms catalog connects application questions to approved
+documents. The assistant uses the same bilingual Q&A ingestion path to explain
+the procedure and returns structured attachment metadata with its final answer,
+through both the JSON and streaming APIs. Follow-up questions use the condensed
+conversation query for matching.
+
+Attachments appear as bilingual document cards with file size, page count,
+preview, and download actions. The preview renders one page at a time without
+requiring a browser PDF plugin. The original PDF remains available for printing
+and use with a PDF reader. Procedure guides are labelled separately from blank
+forms, and ambiguous scholarship questions ask for the student's study level.
+
+Only PDFs explicitly registered in `data/forms/catalog.json` are public. Private
+knowledge-base uploads are never exposed through retrieval. Disabling or deleting
+the associated source revokes the attachment and its preview immediately. The
+super admin's **Student forms** page validates replacement PDFs, converts their
+contents into Q&A, and publishes the replacement after ingestion succeeds.
+
+The catalog, source PDFs, and generated Q&A are excluded from Git. To import your
+own reviewed catalog and Q&A files, stop the app and its supervisor first, then run
+`python scripts/import_forms.py data/forms/catalog.json`. The importer refuses to
+run while port 5000 is occupied. See [the forms catalog guide](docs/forms.md) for
+the local manifest format.
+
 ---
 
 ## Tech stack
@@ -302,10 +330,11 @@ raise SystemExit(pytest.main(["-q"]))
 ```
 
 ```bash
-node --test tests/voice_client.test.cjs
+node --test tests/voice_client.test.cjs tests/forms_client.test.cjs
 ```
 
-The checked-in suites currently contain 85 Python tests and 10 voice-client tests.
+The checked-in suites currently contain 100 Python tests and 13 client tests
+covering voice behavior and PDF cards, previews, and safe document links.
 Synthetic audio/device tests do not replace real microphone testing.
 
 ---

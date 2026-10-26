@@ -5,6 +5,7 @@
 {% block head %}
 <meta name="voice-csrf" content="{{ csrf_token() }}">
 <link rel="stylesheet" href="{{ asset('css/voice.css') }}">
+<link rel="stylesheet" href="{{ asset('css/forms.css') }}">
 <script>
   (function () {
     var lang = localStorage.getItem('ju_lang') || 'ar';
@@ -121,6 +122,7 @@
 
 {% block scripts %}
 <script src="{{ asset('js/speech.js') }}"></script>
+<script src="{{ asset('js/forms.js') }}"></script>
 <script src="{{ asset('js/chat.js') }}"></script>
 <script src="{{ asset('js/voice-core.js') }}"></script>
 <script src="{{ asset('js/voice.js') }}"></script>
