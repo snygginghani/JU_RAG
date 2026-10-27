@@ -163,13 +163,15 @@ def _write_artifact(doc_row: dict, prepared: list[dict]) -> None:
 def ingest_file(path: str | Path, *, doc_date: Optional[str] = None,
                 source_label: str = "", uploaded_by: str = "",
                 file_type: Optional[str] = None, force: bool = False,
-                display_name: Optional[str] = None,
+                display_name: Optional[str] = None, date_unknown: bool = False,
                 on_progress: ProgressCb = None) -> dict:
     """Ingest a single file. Returns a result dict.
 
     ``doc_date``: the effective date for recency. If falsy, defaults to the
     runtime clock (used for the initial/bulk ingest). Admin uploads pass an
     explicit value selected in the panel.
+    ``date_unknown`` preserves an empty effective date for reviewed, undated
+    sources; their verification date must not boost retrieval recency.
     ``display_name``: human-facing filename (e.g. the original Arabic upload
     name); the stored path may be an ASCII-sanitized version of it.
     """
@@ -179,7 +181,8 @@ def ingest_file(path: str | Path, *, doc_date: Optional[str] = None,
 
     file_type = file_type or _detect_type(path)
     file_hash = file_sha256(path)
-    doc_date_iso = to_iso(doc_date) or now_iso()       # <-- runtime default
+    # Verification dates do not establish when an undated form took effect.
+    doc_date_iso = "" if date_unknown else (to_iso(doc_date) or now_iso())
 
     existing = db.get_document_by_hash(file_hash)
     # Keep the human-facing name the admin saw at upload time unless the

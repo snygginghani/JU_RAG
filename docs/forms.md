@@ -77,7 +77,7 @@ Stop the app and its supervisor before importing:
 ```
 
 Restart the app after the command exits. Repeating the import skips identical
-Q&A files by content hash. Replacing a PDF through **Admin → Student forms**
+Q&A files by content hash. Replacing a PDF through **Admin → Forms library**
 uses the existing ingestion lock in the running app, validates the PDF (20 MB
 maximum, readable and unencrypted), and keeps the previous version available
 until processing succeeds. Ingestion failures are visible in **Documents**.
@@ -87,3 +87,22 @@ for an attachment response. `GET /api/forms/<id>/pages/<page>.png` serves a
 bounded-resolution preview, with up to 150 preview pages. Full PDFs remain
 downloadable. Both endpoints check source status on every request and send
 `private, no-store`; they never accept a filesystem path from the client.
+
+For larger reviewed catalogs, set `routing` to `title`, provide multiword literal
+`aliases_ar` and `aliases_en`, and classify `audience_type` as `student`, `staff`,
+`researcher`, `visitor`, `mixed`, or `unknown`. An unknown audience must be stated
+honestly in the source summary; that document is excluded from general retrieval
+unless the question explicitly names it. Aliases are data, never regular expressions.
+Include an accurate `library_label` so identical names can be distinguished in
+clarification questions. Existing reviewed `match_all` rules remain supported.
+
+Use `fixed_academic_year` only for a fixed application cycle, never an issue or
+revision date. Such templates are excluded from ordinary retrieval unless the
+question explicitly requests the archived cycle. Staff templates similarly need
+staff context. These exclusions apply inside Chroma's query, before top-k selection.
+
+Set `date_status` to `unknown` when no effective/publication date is established.
+This preserves an empty document date and neutral recency rather than treating
+the verification date as the source's effective date. For an offline bulk import,
+`--workers 3` embeds concurrently within the same process; vector writes remain
+serialized and bounded. A successful replacement retires the prior document.

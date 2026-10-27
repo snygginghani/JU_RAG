@@ -15,6 +15,7 @@ information wins on near-ties.
 from __future__ import annotations
 
 import logging
+import threading
 from functools import lru_cache
 from typing import Any, Optional, Sequence
 
@@ -65,6 +66,7 @@ class VectorStore:
         self._client: Optional[chromadb.api.ClientAPI] = None
         self._kb = None
         self._mem = None
+        self._write_lock = threading.RLock()
 
     # --- lazy handles ----------------------------------------------------- #
     @property
@@ -97,16 +99,22 @@ class VectorStore:
         """Upsert chunk/QA records. Each: {id, embedding, document, metadata}."""
         if not records:
             return 0
-        self.kb.upsert(
-            ids=[r["id"] for r in records],
-            embeddings=[r["embedding"] for r in records],
-            documents=[r["document"] for r in records],
-            metadatas=[_clean_meta(r["metadata"]) for r in records],
-        )
+        # Bulk imports may embed several files concurrently in ONE process.
+        # Serialize persistent writes and stay below Chroma's batch limit.
+        with self._write_lock:
+            for offset in range(0, len(records), 1000):
+                batch = records[offset:offset + 1000]
+                self.kb.upsert(
+                    ids=[r["id"] for r in batch],
+                    embeddings=[r["embedding"] for r in batch],
+                    documents=[r["document"] for r in batch],
+                    metadatas=[_clean_meta(r["metadata"]) for r in batch],
+                )
         return len(records)
 
     def delete_doc(self, doc_id: int) -> None:
-        self.kb.delete(where={"doc_id": int(doc_id)})
+        with self._write_lock:
+            self.kb.delete(where={"doc_id": int(doc_id)})
 
     def count(self) -> int:
         try:
@@ -136,6 +144,9 @@ class VectorStore:
             return []
 
         n = max(1, min(max(candidate_k, top_k), count))
+        if exclude_doc_ids:
+            exclusion = {"doc_id": {"$nin": sorted(int(x) for x in exclude_doc_ids)}}
+            where = {"$and": [where, exclusion]} if where else exclusion
         res = self.kb.query(
             query_embeddings=[query_embedding],
             n_results=n,

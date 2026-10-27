@@ -225,7 +225,7 @@ Matched forms receive a focused retrieval pass using the existing query embeddin
 Only PDFs explicitly registered in `data/forms/catalog.json` are public. Private
 knowledge-base uploads are never exposed through retrieval. Disabling or deleting
 the associated source revokes the attachment and its preview immediately. The
-super admin's searchable, paginated **Student forms** library validates replacement PDFs, converts their
+super admin's searchable, paginated **Forms library** validates replacement PDFs, converts their
 contents into Q&A, and publishes the replacement after ingestion succeeds.
 
 The catalog, source PDFs, and generated Q&A are excluded from Git. To import your
@@ -233,6 +233,12 @@ own reviewed catalog and Q&A files, stop the app and its supervisor first, then 
 `python scripts/import_forms.py data/forms/catalog.json`. The importer refuses to
 run while port 5000 is occupied. See [the forms catalog guide](docs/forms.md) for
 the local manifest format.
+
+Large catalogs support literal bilingual form names, audience classification,
+and explicit historical application cycles. Staff and historical templates are
+filtered before vector candidate selection; ambiguous names ask for clarification.
+Undated sources retain an unknown effective date. Bulk imports can use up to four
+embedding workers in one process, with serialized, bounded Chroma writes.
 
 ---
 

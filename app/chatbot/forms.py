@@ -28,13 +28,21 @@ def directory() -> Path:
 
 def catalog() -> list[dict]:
     try:
-        data = json.loads((directory() / "catalog.json").read_text(encoding="utf-8"))
-        return [x for x in data if isinstance(x, dict) and _ID.fullmatch(str(x.get("id", "")))]
+        path = directory() / "catalog.json"
+        stat = path.stat()
+        # Callers receive copies; an admin update cannot mutate cached values.
+        return [dict(x) for x in _read_catalog(str(path.resolve()), stat.st_mtime_ns, stat.st_size)]
     except FileNotFoundError:
         return []
     except (ValueError, OSError, TypeError):
         log.exception("Cannot read the local forms catalog")
         return []
+
+
+@lru_cache(maxsize=4)
+def _read_catalog(path: str, modified: int, size: int) -> tuple[dict, ...]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return tuple(x for x in data if isinstance(x, dict) and _ID.fullmatch(str(x.get("id", ""))))
 
 
 def update(form_id: str, **fields) -> None:
@@ -48,6 +56,7 @@ def update(form_id: str, **fields) -> None:
         temp = directory() / "catalog.json.tmp"
         temp.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(directory() / "catalog.json")
+        _read_catalog.cache_clear()
 
 
 def active(entry: dict) -> bool:
@@ -93,11 +102,74 @@ def normalize(text: str) -> str:
     return text.translate(str.maketrans("أإآى١٢٣", "اااي123"))
 
 
+def _staff_intent(question: str) -> bool:
+    return bool(re.search(r"موظف|هييه تدريس|هيئة تدريس|محاضر|استاذ|انا مدرس|بصفتي مدرس|\b(staff|employee|lecturer|professor|faculty member)\b", normalize(question)))
+
+
+def _applicable(entry: dict, question: str) -> bool:
+    if entry.get("audience_type") == "unknown" and not _alias_match(entry, question):
+        return False
+    if entry.get("audience_type") == "staff" and not _staff_intent(question):
+        return False
+    cycle = entry.get("fixed_academic_year", "")
+    archive_request = re.search(
+        r"(?<!\w)(?:الارشيف|ارشيف(?:ي|يه)?|القديم(?:ه)?|قديم(?:ه)?|السابق(?:ه)?|سابق(?:ه)?|historical|archive(?:d)?)(?!\w)",
+        normalize(question))
+    if cycle and not (normalize(cycle) in normalize(question) or archive_request):
+        return False
+    return True
+
+
+def excluded_doc_ids(question: str) -> set[int]:
+    """Remove inapplicable templates BEFORE similarity candidate selection."""
+    return {int(x["doc_id"]) for x in catalog() if x.get("doc_id") and not _applicable(x, question)}
+
+
+def _alias_score(entry: dict, question: str) -> int:
+    text = " ".join(normalize(question).replace("ة", "ه").split())
+    aliases = entry.get("aliases_ar", []) + entry.get("aliases_en", []) + [entry.get("title_ar", ""), entry.get("title_en", "")]
+    score = 0
+    for alias in aliases:
+        phrase = " ".join(normalize(alias).replace("ة", "ه").split())
+        # Literal boundaries: model-authored aliases are never executed as regex.
+        if len(phrase.split()) < 2:
+            continue
+        start = text.find(phrase)
+        while start >= 0:
+            end = start + len(phrase)
+            if ((start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_"))
+                    and (end == len(text) or not (text[end].isalnum() or text[end] == "_"))):
+                score = max(score, len(phrase))
+                break
+            start = text.find(phrase, start + 1)
+    return score
+
+
+def _alias_match(entry: dict, question: str) -> bool:
+    return bool(_alias_score(entry, question))
+
+
+def _title_candidates(question: str) -> list[dict]:
+    scored = [(score, x) for x in catalog() if x.get("routing") == "title"
+              and _applicable(x, question) and (score := _alias_score(x, question))]
+    if not scored:
+        return []
+    best = max(score for score, _ in scored)
+    return [x for score, x in scored if score == best and active(x)]
+
+
 def match(question: str) -> list[dict]:
     text = normalize(question)
+    titles = _title_candidates(question)
+    if titles:
+        return titles if len(titles) == 1 else []
     result = []
     for entry in catalog():
         try:
+            if not _applicable(entry, question):
+                continue
+            if entry.get("routing") == "title":
+                continue
             required = entry.get("match_all") or []
             excluded = entry.get("exclude") or []
             scope = entry.get("scope_all") or []
@@ -147,10 +219,20 @@ def scholarship_clarification(question: str) -> str:
 
 def clarification(question: str) -> str:
     """Keep ambiguous degree/faculty-specific procedures out of attachments."""
+    choices = _title_candidates(question)
+    if len(choices) > 1:
+        return "FORM CHOICES:" + json.dumps([
+            {"ar": x["title_ar"] + " — " + x.get("library_label", ""),
+             "en": x["title_en"] + " — " + x.get("library_label", "")}
+            for x in choices[:6]], ensure_ascii=False)
     scholarship = scholarship_clarification(question)
     if scholarship:
         return scholarship
     text = normalize(question)
+    for entry in catalog():
+        if (entry.get("routing") == "title" and entry.get("audience_type") == "staff"
+                and not _staff_intent(question) and _alias_match(entry, question) and active(entry)):
+            return "STAFF ROLE REQUIRED: Confirm that the requester is an employee or faculty member before using this staff form."
     for entry in catalog():
         required, scope = entry.get("match_all", []), entry.get("scope_all", [])
         if not entry.get("clarify_scope") or not required or not scope:
@@ -174,6 +256,14 @@ def clarification(question: str) -> str:
 
 def clarification_answer(instruction: str, lang: str) -> str:
     """A scope question must not come with unscoped procedural advice."""
+    if instruction.startswith("FORM CHOICES:"):
+        choices = json.loads(instruction.split(":", 1)[1])
+        return (("لقيت أكثر من نموذج بهالاسم. أي واحد بتقصد؟\n" if lang == "ar" else
+                 "Several forms share that name. Which one do you mean?\n")
+                + "\n".join("• " + x["ar" if lang == "ar" else "en"] for x in choices))
+    if instruction.startswith("STAFF ROLE"):
+        return ("هذا النموذج مخصص للموظفين أو أعضاء هيئة التدريس. إنت بتسأل بصفتك موظف بالجامعة؟" if lang == "ar" else
+                "This form is for university staff or faculty members. Are you asking in that role?")
     if instruction.startswith("SCHOLARSHIP SCOPE"):
         return ("أي منحة بتقصد، وشو مرحلتك الدراسية: بكالوريوس، ماجستير، ولا دكتوراه؟" if lang == "ar" else
                 "Which scholarship do you mean, and are you a bachelor's, master's or PhD student?")

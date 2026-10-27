@@ -42,7 +42,15 @@ def validate_catalog(manifest: Path) -> tuple[list[dict], dict]:
         host = (url.hostname or "").lower()
         if url.scheme != "https" or not (host == "ju.edu.jo" or host.endswith(".ju.edu.jo")) or url.username or url.password:
             raise ValueError(f"{form_id}: expected an official HTTPS university source")
-        if not item.get("match_all"):
+        if item.get("routing") == "title":
+            for lang in ("ar", "en"):
+                aliases = item.get("aliases_" + lang)
+                if not isinstance(aliases, list) or not aliases or any(
+                        not isinstance(a, str) or len(a.split()) < 2 for a in aliases):
+                    raise ValueError(f"{form_id}: expected literal multiword aliases")
+            if item.get("audience_type") not in {"student", "staff", "researcher", "visitor", "mixed", "unknown"}:
+                raise ValueError(f"{form_id}: missing audience classification")
+        elif not item.get("match_all"):
             raise ValueError(f"{form_id}: missing reviewed matching rules")
         for key in ("match_all", "scope_all", "exclude"):
             rules = item.get(key, [])

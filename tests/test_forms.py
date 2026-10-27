@@ -44,6 +44,49 @@ def test_bilingual_matching_and_unrelated_topics(library):
     assert not forms.match("What are the tuition fees?")
 
 
+def test_staff_and_historical_vectors_are_excluded_without_matching_context(library):
+    root, entries = library
+    entries[0].update(audience_type="staff", doc_id=42)
+    entries.append(dict(entries[0], id="archived", doc_id=43, audience_type="student", fixed_academic_year="2017/2018"))
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert forms.excluded_doc_ids("project 1") == {42, 43}
+    assert forms.excluded_doc_ids("I am an employee; project 1") == {43}
+    assert forms.excluded_doc_ids("archived project 1, 2017/2018") == {42}
+    assert forms.excluded_doc_ids("كيف تقديم مشروع 1؟") == {42, 43}
+    assert not forms.match("project 1")
+
+
+def test_unknown_audience_templates_need_an_explicit_form_name(library):
+    root, entries = library
+    entries[0].update(routing="title", audience_type="unknown", aliases_en=["specific external request"], aliases_ar=["طلب خارجي محدد"])
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert forms.excluded_doc_ids("What services are available?") == {1}
+    assert forms.excluded_doc_ids("specific external request") == set()
+
+
+def test_literal_form_aliases_and_ambiguity(library):
+    root, entries = library
+    entries[0].update(routing="title", aliases_en=["special request (A+)"], aliases_ar=["طلب تجريبي خاص"])
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert forms.match("Please give me special request (A+)")
+    assert not forms.match("special request AAA")
+    entries.append(dict(entries[0], id="second", library_label="Another school"))
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert not forms.match("special request (A+)")
+    instruction = forms.clarification("special request (A+)")
+    assert instruction.startswith("FORM CHOICES:")
+    assert "Another school" in forms.clarification_answer(instruction, "en")
+
+
+def test_staff_form_requests_require_role_confirmation(library):
+    root, entries = library
+    entries[0].update(routing="title", audience_type="staff", aliases_en=["staff travel approval"], aliases_ar=["طلب موافقة سفر"])
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert forms.clarification("طلب موافقة سفر").startswith("STAFF ROLE")
+    assert not forms.match("طلب موافقة سفر")
+    assert forms.match("أنا موظف، طلب موافقة سفر")
+
+
 def test_degree_scope_is_required_and_nonmatches_do_not_open_database(library, monkeypatch):
     root, entries = library
     entries[0]["scope_all"] = [r"ماجستير|master"]
