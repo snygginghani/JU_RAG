@@ -302,7 +302,9 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
 
     # 2) Exact memory match — free, no embedding/LLM.
     matched_forms = forms.match(question)
-    form_clarification = forms.scholarship_clarification(question)
+    form_clarification = forms.clarification(question)
+    if form_clarification:
+        matched_forms = []
     mem = memory_cache.lookup_exact(question)
     if mem and answer_style != "voice" and not matched_forms and not form_clarification:
         return {"type": "memory", "lang": mem["lang"] or lang, "mem": mem}
@@ -312,11 +314,17 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
     history = _build_history(session_token)
     search_q = _condense_question(question, history)
     matched_forms = forms.match(search_q) or matched_forms
-    form_clarification = forms.scholarship_clarification(search_q)
+    form_clarification = forms.clarification(search_q)
+    if form_clarification:
+        matched_forms = []
     if search_q != question:
         mem = memory_cache.lookup_exact(search_q)
         if mem and answer_style != "voice" and not matched_forms and not form_clarification:
             return {"type": "memory", "lang": mem["lang"] or lang, "mem": mem}
+
+    if form_clarification:
+        return {"type": "clarification", "lang": lang,
+                "answer": forms.clarification_answer(form_clarification, lang)}
 
     # 4) Embed once, reuse for semantic-memory AND retrieval.
     query_embedding = embed_query(search_q)
@@ -327,6 +335,15 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
     # 5) Retrieve context and assemble the prompt. Deactivated documents are
     #    excluded — to the bot they are as good as deleted.
     hits = get_store().search(query_embedding, exclude_doc_ids=db.inactive_doc_ids())
+    if matched_forms:
+        # Blank forms share many fields. Retrieve from the lexically approved
+        # documents as well, so generic fields from another form cannot crowd
+        # the relevant procedure out of the candidate set. Reuse the embedding.
+        focused = get_store().search(
+            query_embedding, where={"doc_id": {"$in": [int(x["doc_id"]) for x in matched_forms]}},
+            top_k=6, recency_weight=0, exclude_doc_ids=db.inactive_doc_ids())
+        focused_ids = {hit["id"] for hit in focused}
+        hits = (focused + [hit for hit in hits if hit["id"] not in focused_ids])[:max(10, settings.TOP_K)]
 
     # Web search modes:
     #   web_on   = student toggled "Search site" -> answer with the search agent.
@@ -521,6 +538,13 @@ def generate_answer(question: str, session_token: str, use_web: bool = False,
         return {"answer": ans, "sources": mem["sources"], "served_from": "memory",
                 "lang": prep["lang"], "match": mem["match"], "log_id": log_id}
 
+    if prep["type"] == "clarification":
+        db.bump_session(session_token)
+        log_id = _log(session_token, question, prep["answer"], prep["lang"], [], "rag",
+                      "forms:scope", int((time.time() - t0) * 1000))
+        return {"answer": prep["answer"], "sources": [], "attachments": [],
+                "served_from": "rag", "lang": prep["lang"], "log_id": log_id}
+
     # RAG path. web_on (opt-in) -> search agent. Otherwise answer fast from the
     # KB and escalate to a search if the model punts (web_auto).
     web_sources: list[dict] = []
@@ -575,7 +599,15 @@ def stream_answer(question: str, session_token: str, use_web: bool = False,
         return
 
     lang = prep["lang"]
-    yield {"type": "meta", "lang": lang, "served_from": prep["type"]}
+    yield {"type": "meta", "lang": lang, "served_from": "rag" if prep["type"] == "clarification" else prep["type"]}
+
+    if prep["type"] == "clarification":
+        db.bump_session(session_token)
+        log_id = _log(session_token, question, prep["answer"], lang, [], "rag",
+                      "forms:scope", int((time.time() - t0) * 1000))
+        yield {"type": "delta", "text": prep["answer"]}
+        yield {"type": "done", "served_from": "rag", "sources": [], "attachments": [], "log_id": log_id}
+        return
 
     if prep["type"] == "limit":
         ans = prompts.limit_message(lang, prep["limit"])

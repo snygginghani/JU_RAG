@@ -218,12 +218,14 @@ Attachments appear as bilingual document cards with file size, page count,
 preview, and download actions. The preview renders one page at a time without
 requiring a browser PDF plugin. The original PDF remains available for printing
 and use with a PDF reader. Procedure guides are labelled separately from blank
-forms, and ambiguous scholarship questions ask for the student's study level.
+forms. Degree and faculty scopes keep similar procedures apart, and ambiguous
+requests ask for the missing study level or programme before selecting a form.
+Matched forms receive a focused retrieval pass using the existing query embedding.
 
 Only PDFs explicitly registered in `data/forms/catalog.json` are public. Private
 knowledge-base uploads are never exposed through retrieval. Disabling or deleting
 the associated source revokes the attachment and its preview immediately. The
-super admin's **Student forms** page validates replacement PDFs, converts their
+super admin's searchable, paginated **Student forms** library validates replacement PDFs, converts their
 contents into Q&A, and publishes the replacement after ingestion succeeds.
 
 The catalog, source PDFs, and generated Q&A are excluded from Git. To import your
@@ -333,7 +335,7 @@ raise SystemExit(pytest.main(["-q"]))
 node --test tests/voice_client.test.cjs tests/forms_client.test.cjs
 ```
 
-The checked-in suites currently contain 100 Python tests and 13 client tests
+The checked-in suites currently contain 120 Python tests and 13 client tests
 covering voice behavior and PDF cards, previews, and safe document links.
 Synthetic audio/device tests do not replace real microphone testing.
 

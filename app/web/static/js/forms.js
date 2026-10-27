@@ -2,8 +2,8 @@
 (function () {
   "use strict";
   const copy = {
-    ar: {heading: "الملفات المرفقة", form: "نموذج", guide: "دليل الإجراء", handbook: "دليل ونماذج", preview: "عرض الملف", download: "تحميل", close: "إغلاق المعاينة", open: "فتح PDF", hint: "حمّل الملف الأصلي لتعبئته أو طباعته.", pages: "صفحات", page: "صفحة", previous: "الصفحة السابقة", next: "الصفحة التالية", loading: "جارٍ تحميل الصفحة…", failed: "تعذّرت المعاينة. يمكنك فتح ملف PDF أو تحميله."},
-    en: {heading: "Attached documents", form: "Form", guide: "Procedure guide", handbook: "Handbook & forms", preview: "Preview", download: "Download", close: "Close preview", open: "Open PDF", hint: "Download the original file to fill it in or print it.", pages: "pages", page: "page", previous: "Previous page", next: "Next page", loading: "Loading page…", failed: "Preview unavailable. Open the PDF or download it."}
+    ar: {heading: "الملفات المرفقة", form: "نموذج", guide: "دليل الإجراء", handbook: "دليل ونماذج", preview: "عرض الملف", download: "تحميل", close: "إغلاق المعاينة", open: "فتح PDF", hint: "حمّل الملف بتنسيق PDF لتعبئته أو طباعته.", pages: "صفحات", page: "صفحة", previous: "الصفحة السابقة", next: "الصفحة التالية", loading: "جارٍ تحميل الصفحة…", failed: "تعذّرت المعاينة. يمكنك فتح ملف PDF أو تحميله."},
+    en: {heading: "Attached documents", form: "Form", guide: "Procedure guide", handbook: "Handbook & forms", preview: "Preview", download: "Download", close: "Close preview", open: "Open PDF", hint: "Download the PDF to fill it in or print it.", pages: "pages", page: "page", previous: "Previous page", next: "Next page", loading: "Loading page…", failed: "Preview unavailable. Open the PDF or download it."}
   };
   const language = () => document.documentElement.lang === "ar" ? "ar" : "en";
   const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>';

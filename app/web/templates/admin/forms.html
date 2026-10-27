@@ -5,12 +5,22 @@
 {% block head %}<link rel="stylesheet" href="{{ asset('css/forms.css') }}">{% endblock %}
 {% block admin %}
 <div class="forms-notice">{{ t('ارفع النسخة الرسمية الفارغة فقط. هذه الملفات متاحة للطلاب للعرض والتحميل، وتُحوّل إلى أسئلة وأجوبة ضمن قاعدة المعرفة.', 'Upload only official blank documents. These files become available to students for preview and download and are converted into knowledge-base Q&A.') }}</div>
+{% set category_names = {'registration': ['القبول والتسجيل', 'Registration'], 'graduate': ['الدراسات العليا', 'Graduate studies'], 'scholarships': ['المنح', 'Scholarships'], 'practicum': ['التدريب العملي', 'Practicum'], 'housing': ['السكن', 'Housing'], 'activities': ['الأنشطة', 'Activities'], 'accessibility': ['إمكانية الوصول', 'Accessibility'], 'student-services': ['خدمات الطلبة', 'Student services']} %}
+<form method="get" class="form-library-filters" role="search">
+  <div class="field"><label for="form-query">{{ t('البحث في النماذج', 'Search forms') }}</label><input id="form-query" name="q" type="search" value="{{ query }}" maxlength="200" placeholder="{{ t('اسم النموذج أو الإجراء', 'Document or procedure name') }}"></div>
+  <div class="field"><label for="form-category">{{ t('المجال', 'Category') }}</label><select id="form-category" name="category"><option value="">{{ t('جميع المجالات', 'All categories') }}</option>{% for key in categories %}{% set names = category_names.get(key, [key, key]) %}<option value="{{ key }}" {{ 'selected' if category == key else '' }}>{{ t(names[0], names[1]) }}</option>{% endfor %}</select></div>
+  <button class="btn btn-sm" type="submit">{{ t('بحث', 'Search') }}</button>
+  {% if query or category %}<a class="btn btn-ghost btn-sm" href="{{ url_for('admin.forms_library') }}">{{ t('مسح الفلاتر', 'Clear filters') }}</a>{% endif %}
+</form>
+<p class="sub" role="status">{{ total }} {{ t('نموذج مطابق من أصل', 'matching documents of') }} {{ library_total }}</p>
 <div class="forms-library">
 {% for item in items %}
 <article class="card form-library-card">
   <div class="form-library-heading"><span class="pdf-mark" aria-hidden="true">PDF</span><span class="tag">{{ t('متاح', 'Available') if item.pdf_ready and item.knowledge_ready else t('بانتظار ملف PDF', 'PDF needed') }}</span></div>
   <h3>{{ item.title_ar if alang != 'en' else item.title_en }}</h3>
   <p class="sub">{{ item.summary_ar if alang != 'en' else item.summary_en }}</p>
+  {% if item.audience_ar %}<p class="sub">{{ item.audience_ar if alang != 'en' else item.audience_en }}</p>{% endif %}
+  {% if item.converted_from %}<p class="sub">{{ t('نسخة PDF من ملف Word الرسمي؛ الأصل متاح في رابط المصدر.', 'PDF copy of the official Word document; the source link opens the original.') }}</p>{% endif %}
   <a class="form-source" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">{{ t('المصدر الرسمي ↗', 'Official source ↗') }}</a>
   {% if item.pdf_ready and item.knowledge_ready %}
   <a class="btn btn-ghost btn-sm" href="{{ url_for('chat.form_pdf', form_id=item.id) }}" target="_blank" rel="noopener">{{ t('عرض PDF', 'View PDF') }}</a>
@@ -21,6 +31,11 @@
     <button class="btn btn-sm" type="submit">{{ t('اعتماد ومعالجة الملف', 'Approve and process') }}</button>
   </form>
 </article>
-{% else %}<div class="card"><p>{{ t('لم تُضف نماذج بعد. استورد قائمة النماذج المحلية أولًا.', 'No forms yet. Import a local forms manifest first.') }}</p></div>{% endfor %}
+{% else %}<div class="card"><p>{{ t('لا توجد نماذج مطابقة لهذا البحث.', 'No documents match this search.') }}</p></div>{% endfor %}
 </div>
+{% if pages > 1 %}<nav class="form-library-pagination" aria-label="{{ t('صفحات النماذج', 'Forms pages') }}">
+{% if page > 1 %}<a class="btn btn-ghost btn-sm" href="{{ url_for('admin.forms_library', page=page-1, q=query, category=category) }}">{{ t('السابق', 'Previous') }}</a>{% endif %}
+<span>{{ t('صفحة', 'Page') }} {{ page }} / {{ pages }}</span>
+{% if page < pages %}<a class="btn btn-ghost btn-sm" href="{{ url_for('admin.forms_library', page=page+1, q=query, category=category) }}">{{ t('التالي', 'Next') }}</a>{% endif %}
+</nav>{% endif %}
 {% endblock %}

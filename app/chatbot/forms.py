@@ -97,15 +97,19 @@ def match(question: str) -> list[dict]:
     text = normalize(question)
     result = []
     for entry in catalog():
-        if not active(entry):
-            continue
         try:
             required = entry.get("match_all") or []
             excluded = entry.get("exclude") or []
-            if required and all(re.search(p, text) for p in required) and not any(re.search(p, text) for p in excluded):
+            scope = entry.get("scope_all") or []
+            # Check inexpensive, reviewed lexical rules before opening SQLite.
+            # Degree/faculty scope prevents a similar form being attached for
+            # the wrong audience. Never infer applicability from cosine score.
+            if (required and all(re.search(p, text) for p in required + scope)
+                    and not any(re.search(p, text) for p in excluded) and active(entry)):
                 result.append(entry)
         except re.error:
             log.warning("Invalid form matching rule for %s", entry["id"])
+    result.sort(key=lambda x: x.get("match_priority", 0), reverse=True)
     return result[:5]
 
 
@@ -127,7 +131,8 @@ def attachments(entries: list[dict]) -> list[dict]:
 
 def sources(entries: list[dict]) -> list[dict]:
     return [{"type": "form", "form_id": x["id"], "label": x["title_ar"],
-             "url": x.get("source_url", ""), "date": x.get("verified_at", "")}
+             "url": x.get("source_url", ""),
+             "date": x.get("effective_date") or x.get("source_modified_at", "")}
             for x in entries]
 
 
@@ -140,12 +145,56 @@ def scholarship_clarification(question: str) -> str:
     return ""
 
 
+def clarification(question: str) -> str:
+    """Keep ambiguous degree/faculty-specific procedures out of attachments."""
+    scholarship = scholarship_clarification(question)
+    if scholarship:
+        return scholarship
+    text = normalize(question)
+    for entry in catalog():
+        required, scope = entry.get("match_all", []), entry.get("scope_all", [])
+        if not entry.get("clarify_scope") or not required or not scope:
+            continue
+        try:
+            if (all(re.search(p, text) for p in required)
+                    and not any(re.search(p, text) for p in entry.get("exclude", []))
+                    and not all(re.search(p, text) for p in scope) and active(entry)):
+                # An explicit, different degree is not an ambiguous request.
+                if entry["clarify_scope"] == "degree" and re.search(
+                        r"بكالوريوس|ماجستير|دكتوراه|دكتوراة|\bطب\b|سنوي|bachelor|undergrad|master|doctoral|ph\.?d|annual|medicine|dentistry", text):
+                    continue
+                return ("FORM SCOPE REQUIRED: Ask the student to specify "
+                        + ("their study level (bachelor's, master's or PhD)" if entry["clarify_scope"] == "degree"
+                           else "their faculty or training programme")
+                        + " before selecting a procedure or form. Do not apply a degree/faculty-specific document universally. No PDF is attached until scope is clear.")
+        except re.error:
+            log.warning("Invalid clarification rule for %s", entry["id"])
+    return ""
+
+
+def clarification_answer(instruction: str, lang: str) -> str:
+    """A scope question must not come with unscoped procedural advice."""
+    if instruction.startswith("SCHOLARSHIP SCOPE"):
+        return ("أي منحة بتقصد، وشو مرحلتك الدراسية: بكالوريوس، ماجستير، ولا دكتوراه؟" if lang == "ar" else
+                "Which scholarship do you mean, and are you a bachelor's, master's or PhD student?")
+    if "their faculty" in instruction:
+        return ("بأي كلية أو برنامج تدريب إنت؟ عشان أختار إلك النموذج المناسب." if lang == "ar" else
+                "Which faculty or training programme are you in, so I can select the appropriate form?")
+    return ("شو مرحلتك الدراسية: بكالوريوس، ماجستير، ولا دكتوراه؟ عشان أعطيك الإجراء والنموذج المناسب." if lang == "ar" else
+            "Are you a bachelor's, master's or PhD student? That determines the appropriate procedure and form.")
+
+
 def context(entries: list[dict], lang: str) -> str:
     blocks = []
     for entry in entries:
         available = bool(pdf_path(entry))
         title = entry.get("title_ar" if lang == "ar" else "title_en", entry["id"])
         blocks.append(f"APPROVED FORM: {title}\n{entry.get('summary_' + lang, entry.get('summary_en', ''))}\n"
+                      f"Audience: {entry.get('audience_' + lang, '')}\n"
+                      f"Completed by: {entry.get('actor_' + lang, '')}\n"
+                      f"Limitations: {entry.get('warnings_' + lang, '')}\n"
+                      "Verification/download dates are not application deadlines. A published blank form does not establish current eligibility or open applications. "
+                      "Do not generalize a faculty-specific form to other faculties. Do not complete or sign on the student's behalf.\n"
                       f"Official source: {entry.get('source_url', '')}\n"
                       + ("A PDF card will be attached below your answer. Do not invent a download link."
                          if available else "No verified local PDF is available. Do not claim a file is attached. You may give the official source link; explain if the student asks for the file."))

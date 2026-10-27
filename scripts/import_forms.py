@@ -18,7 +18,14 @@ sys.path.insert(0, str(ROOT))
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--validate-only", action="store_true", help="Check files without opening Chroma or using APIs")
     args = parser.parse_args()
+    from scripts.validate_forms import validate_catalog
+    # Reject an incomplete batch before any database/vector mutations.
+    items, report = validate_catalog(args.manifest)
+    print(json.dumps({"validated": report}), flush=True)
+    if args.validate_only:
+        return
     with socket.socket() as probe:
         if probe.connect_ex(("127.0.0.1", 5000)) == 0:
             raise SystemExit("Stop the app and its supervisor before importing (Chroma is single-process).")
@@ -29,7 +36,6 @@ def main():
 
     settings.ensure_dirs()
     db.init_db()
-    items = json.loads(args.manifest.read_text(encoding="utf-8"))
     if args.manifest.resolve() != (forms.directory() / "catalog.json").resolve():
         raise SystemExit("Manifest must be data/forms/catalog.json.")
     failed = []
@@ -37,7 +43,8 @@ def main():
         path = (args.manifest.parent / item["qa_file"]).resolve()
         if path.parent != args.manifest.parent.resolve() or path.suffix != ".json":
             raise SystemExit("Q&A files must be JSON files beside the manifest.")
-        result = ingest_file(path, file_type="qa", doc_date=item["verified_at"],
+        doc_date = item.get("effective_date") or item.get("source_modified_at") or item["verified_at"]
+        result = ingest_file(path, file_type="qa", doc_date=doc_date,
                              source_label=item["title_ar"], uploaded_by="forms-import")
         if result["status"] in {"done", "skipped"}:
             forms.update(item["id"], doc_id=result["doc_id"])

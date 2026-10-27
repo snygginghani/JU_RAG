@@ -1,4 +1,5 @@
 """Offline tests for the JU web-search tool's pure logic (no network)."""
+import pytest
 from app.chatbot import rag, web_search
 
 
@@ -78,6 +79,40 @@ def _store_returning(hits):
         def search(self, *a, **k):
             return list(hits)
     return _Store()
+
+
+def test_matched_form_retrieval_reuses_embedding_and_prioritizes_approved_document(monkeypatch):
+    _prep_mocks(monkeypatch)
+    from app.chatbot import forms
+    embeddings, queries = [], []
+    monkeypatch.setattr(rag, "embed_query", lambda q: embeddings.append(q) or [0.0])
+    monkeypatch.setattr(forms, "match", lambda q: [{"id":"synthetic", "doc_id":9}])
+    monkeypatch.setattr(forms, "clarification", lambda q: "")
+    monkeypatch.setattr(forms, "context", lambda *args: "Synthetic form context")
+    focused = {"id":"specific", "metadata":{"doc_id":9}, "document":"Specific procedure", "similarity":0.9}
+    other = {"id":"other", "metadata":{"doc_id":2}, "document":"General context", "similarity":0.9}
+    class Store:
+        def search(self, embedding, **kwargs):
+            queries.append(kwargs)
+            return [focused] if kwargs.get("where") else [other, focused]
+    monkeypatch.setattr(rag, "get_store", lambda: Store())
+    prepared = rag._prepare("specific application", "test-form-retrieval", use_web=False)
+    assert len(embeddings) == 1
+    assert queries[1]["where"] == {"doc_id":{"$in":[9]}}
+    assert [hit["id"] for hit in prepared["hits"]] == ["specific", "other"]
+
+
+def test_missing_form_scope_stops_before_embeddings(monkeypatch):
+    _prep_mocks(monkeypatch)
+    from app.chatbot import forms
+    monkeypatch.setattr(forms, "match", lambda q: [])
+    monkeypatch.setattr(forms, "clarification", lambda q: "FORM SCOPE REQUIRED: their study level")
+    monkeypatch.setattr(rag, "_build_history", lambda *args: [])
+    monkeypatch.setattr(rag, "_condense_question", lambda q, h: q)
+    monkeypatch.setattr(rag, "embed_query", lambda q: pytest.fail("Missing scope must not consume an embedding"))
+    result = rag._prepare("defer semester", "synthetic", use_web=False)
+    assert result["type"] == "clarification"
+    assert "bachelor's" in result["answer"]
 
 
 # --- per-message gating: needs BOTH availability AND the student opt-in ----- #

@@ -38,6 +38,11 @@
 .form-library-card form { margin-top: 1.25rem; width: 100%; }
 .form-library-card .sub { flex: 1; }
 .form-source { display: inline-block; min-height: 44px; padding-block: .6rem; color: #24573a; font-size: .85rem; }
+.form-library-filters { display: flex; align-items: end; flex-wrap: wrap; gap: .85rem; margin-block: 1.5rem 1rem; padding: 1rem; background: var(--surface, #fff); border: 1px solid #dce5df; border-radius: 1rem; }
+.form-library-filters .field { flex: 1 1 15rem; margin: 0; min-width: 0; }
+.form-library-filters input, .form-library-filters select { width: 100%; min-height: 44px; }
+.form-library-filters .btn { min-height: 44px; }
+.form-library-pagination { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-block: 1.5rem; }
 @media (max-width: 620px) {
   .pdf-card { grid-template-columns: 2.6rem minmax(0,1fr); gap: .8rem; padding: .9rem; }
   .pdf-file-actions { grid-column: 2; flex-wrap: wrap; }

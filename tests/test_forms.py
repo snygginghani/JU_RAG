@@ -44,6 +44,61 @@ def test_bilingual_matching_and_unrelated_topics(library):
     assert not forms.match("What are the tuition fees?")
 
 
+def test_degree_scope_is_required_and_nonmatches_do_not_open_database(library, monkeypatch):
+    root, entries = library
+    entries[0]["scope_all"] = [r"ماجستير|master"]
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(forms.db, "get_document", lambda doc_id: calls.append(doc_id) or {"active":1,"status":"done"})
+    assert not forms.match("project 1")
+    assert not calls
+    assert forms.match("master project 1")
+    assert calls == [1]
+
+
+def test_specific_forms_sort_before_generic_matches(library):
+    root, entries = library
+    entries.append(dict(entries[0], id="specific", match_priority=10))
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert [x["id"] for x in forms.match("project 1")] == ["specific", "example-project"]
+
+
+def test_missing_scope_asks_before_selecting_a_degree_form(library):
+    root, entries = library
+    entries[0].update(scope_all=["ماجستير|master"], clarify_scope="degree")
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    assert forms.clarification("project 1")
+    assert not forms.clarification("master project 1")
+    assert not forms.clarification("PhD project 1")
+    assert not forms.match("PhD project 1")
+
+
+def test_verification_date_is_not_an_effective_date(library):
+    entry = library[1][0]
+    assert forms.sources([entry])[0]["date"] == ""
+    entry["source_modified_at"] = "2024-02-01"
+    assert forms.sources([entry])[0]["date"] == "2024-02-01"
+    assert "not application deadlines" in forms.context([entry], "en")
+
+
+def test_large_admin_library_filters_and_paginates(library, monkeypatch):
+    from app.core import auth
+    root, entries = library
+    entries = [dict(entries[0], id=f"example-{i}", title_ar=f"نموذج {i}", category="housing" if i < 17 else "registration") for i in range(105)]
+    (root / "catalog.json").write_text(json.dumps(entries), encoding="utf-8")
+    app = Flask(__name__)
+    app.secret_key = "test-only"
+    app.register_blueprint(admin.bp)
+    monkeypatch.setattr(auth, "current_admin", lambda: {"role":"super","username":"test"})
+    monkeypatch.setattr(admin, "render_template", lambda template, **values: values)
+    client = app.test_client()
+    values = client.get("/admin/forms?category=housing&page=2").json
+    assert len(values["items"]) == 5 and values["total"] == 17 and values["library_total"] == 105
+    assert values["page"] == 2 and values["pages"] == 2
+    assert client.get("/admin/forms?q=nonexistent").json["items"] == []
+    assert client.get("/admin/forms?page=invalid").json["page"] == 1
+
+
 def test_disabled_deleted_and_processing_documents_never_attach(library, monkeypatch):
     _, entries = library
     for row in [None, {"active":0,"status":"done"}, {"active":1,"status":"embedding"}]:
@@ -104,6 +159,25 @@ def test_deactivation_revokes_cached_preview_and_pdf(client, monkeypatch):
 def test_scholarship_scope_is_clarified():
     assert forms.scholarship_clarification("كيف أقدم على منحة الطالب؟")
     assert not forms.scholarship_clarification("منحة دكتوراه")
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_scope_response_never_generates_unscoped_policy(monkeypatch, streaming):
+    from app.chatbot import rag
+    answer = forms.clarification_answer("FORM SCOPE REQUIRED: their study level", "ar")
+    monkeypatch.setattr(rag, "_prepare", lambda *a: {"type":"clarification","lang":"ar","answer":answer})
+    monkeypatch.setattr(rag.db, "bump_session", lambda *a: None)
+    monkeypatch.setattr(rag, "_log", lambda *a: 42)
+    monkeypatch.setattr(rag, "get_client", lambda: pytest.fail("Scope questions must not call the chat model"))
+    if streaming:
+        events = list(rag.stream_answer("أأجل الفصل؟", "synthetic"))
+        assert events[0]["served_from"] == "rag"
+        assert events[1]["text"] == answer
+        assert events[-1]["attachments"] == [] and events[-1]["log_id"] == 42
+    else:
+        result = rag.generate_answer("أأجل الفصل؟", "synthetic")
+        assert result["answer"] == answer and result["attachments"] == []
+        assert result["served_from"] == "rag" and result["log_id"] == 42
 
 
 def test_form_upload_guards(library, monkeypatch):

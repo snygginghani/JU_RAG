@@ -37,9 +37,21 @@ _ingest_lock = threading.Lock()  # serialize ingests (safer for the vector store
 @bp.get("/forms")
 @super_required
 def forms_library():
+    catalog = forms.catalog()
+    query = request.args.get("q", "").strip()[:200]
+    category = request.args.get("category", "").strip()
+    categories = sorted({entry.get("category", "") for entry in catalog} - {""})
+    filtered = [entry for entry in catalog
+                if (not category or entry.get("category") == category)
+                and (not query or forms.normalize(query) in forms.normalize(" ".join(
+                    str(entry.get(key, "")) for key in ("title_ar", "title_en", "summary_ar", "summary_en"))))]
+    pages = max(1, math.ceil(len(filtered) / 12))
+    page = max(1, min(request.args.get("page", 1, type=int) or 1, pages))
     items = [{**entry, "pdf_ready": bool(forms.pdf_path(entry)),
-              "knowledge_ready": forms.active(entry)} for entry in forms.catalog()]
-    return render_template("admin/forms.html", items=items)
+              "knowledge_ready": forms.active(entry)} for entry in filtered[(page - 1) * 12:page * 12]]
+    return render_template("admin/forms.html", items=items, query=query, category=category,
+                           categories=categories, page=page, pages=pages,
+                           total=len(filtered), library_total=len(catalog))
 
 
 @bp.post("/forms/<form_id>/upload")
