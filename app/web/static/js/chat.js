@@ -93,7 +93,7 @@
   }
 
   function mdToHtml(text) {
-    try { if (window.marked && window.DOMPurify) return DOMPurify.sanitize(marked.parse(text, { breaks: true })); }
+    try { if (window.marked && window.DOMPurify) return DOMPurify.sanitize(marked.parse(text, { breaks: true }), { USE_PROFILES: { html: true } }); }
     catch (e) {}
     const d = document.createElement("div"); d.textContent = text; return d.innerHTML.replace(/\n/g, "<br>");
   }
@@ -135,6 +135,9 @@
     box.className = "src-list";
     box.innerHTML = '<span class="src-title">' + escapeHtml(t().sources) + '</span>';
     web.forEach(s => {
+      let destination;
+      try { destination = new URL(s.url); } catch (e) { return; }
+      if (!["http:", "https:"].includes(destination.protocol) || destination.username || destination.password) return;
       if (seen.has(s.url)) return; seen.add(s.url);
       const a = document.createElement("a");
       a.className = "src-link"; a.href = s.url; a.target = "_blank"; a.rel = "noopener";

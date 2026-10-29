@@ -28,6 +28,8 @@ _DDG_ENDPOINTS = ["https://html.duckduckgo.com/html/", "https://lite.duckduckgo.
 _cache: dict[str, tuple[float, str]] = {}
 _lock = threading.Lock()
 _CACHE_TTL = 1800  # seconds
+_CACHE_ENTRIES = 128
+_FETCH_BYTES = 1024 * 1024
 
 
 # --------------------------------------------------------------------------- #
@@ -40,7 +42,15 @@ def _domains() -> list[str]:
 
 
 def _in_domain(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        parsed = urlparse(url)
+        if (parsed.scheme not in {"http", "https"} or parsed.username or parsed.password
+                or parsed.port not in {None, 80, 443} or len(url) > 4096
+                or any(ord(c) < 32 for c in url) or "\\" in url):
+            return False
+        host = (parsed.hostname or "").lower()
+    except (ValueError, TypeError):
+        return False
     return any(host == dom or host.endswith("." + dom) for dom in _domains())
 
 
@@ -115,21 +125,37 @@ def _html_to_text(raw: str) -> str:
 
 
 def fetch_text(url: str, max_chars: int) -> str:
-    now = time.time()
+    if not _in_domain(url):
+        return ""
+    max_chars = max(0, min(max_chars, settings.WEB_SEARCH_PAGE_CHARS))
+    now = time.monotonic()
     with _lock:
+        for key in [key for key, value in _cache.items() if now - value[0] >= _CACHE_TTL]:
+            _cache.pop(key, None)
         cached = _cache.get(url)
         if cached and now - cached[0] < _CACHE_TTL:
-            return cached[1]
+            return cached[1][:max_chars]
     text = ""
     try:
-        r = httpx.get(url, headers={"User-Agent": _UA},
-                      timeout=settings.WEB_SEARCH_TIMEOUT_S, follow_redirects=True)
-        if r.status_code == 200 and "html" in r.headers.get("content-type", "").lower():
-            text = _html_to_text(r.text)[:max_chars]
+        # Never follow a search result's redirect into a different trust domain.
+        # Limit decoded bytes before HTML parsing, including compressed bodies.
+        with httpx.stream("GET", url, headers={"User-Agent": _UA, "Accept-Encoding": "identity"},
+                          timeout=settings.WEB_SEARCH_TIMEOUT_S, follow_redirects=False) as r:
+            if r.status_code == 200 and "html" in r.headers.get("content-type", "").lower():
+                content = bytearray()
+                for chunk in r.iter_bytes(chunk_size=16384):
+                    if (len(content) + len(chunk) > _FETCH_BYTES
+                            or time.monotonic() - now > settings.WEB_SEARCH_TIMEOUT_S):
+                        raise ValueError("Web page exceeds fetch limits")
+                    content.extend(chunk)
+                text = _html_to_text(content.decode(r.encoding or "utf-8", errors="replace"))[:max_chars]
     except Exception as exc:  # noqa: BLE001
         log.warning("Fetch failed %s: %s", url, exc)
     with _lock:
-        _cache[url] = (now, text)
+        if text:
+            if url not in _cache and len(_cache) >= _CACHE_ENTRIES:
+                _cache.pop(next(iter(_cache)))
+            _cache[url] = (time.monotonic(), text)
     return text
 
 

@@ -15,7 +15,7 @@
   window.CHAT_LIMIT = {{ limit|tojson }};
 </script>
 <script src="{{ url_for('static', filename='js/marked.min.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/purify.min.js') }}" defer></script>
+<script src="{{ asset('js/purify.min.js') }}" defer></script>
 {% endblock %}
 
 {% block body %}
