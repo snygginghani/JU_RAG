@@ -7,7 +7,9 @@ on first run. Additional admins can be created via :func:`create_admin`.
 from __future__ import annotations
 
 import functools
+import hashlib
 import logging
+import secrets
 import time
 from typing import Optional
 
@@ -33,6 +35,9 @@ def verify_password(password_hash: str, password: str) -> bool:
 def seed_admin() -> None:
     """Create the initial SUPER admin from config if no admin exists yet."""
     if db.count_admins() == 0:
+        if (len(settings.ADMIN_PASSWORD) < 12
+                or settings.ADMIN_PASSWORD.lower() in {"admin123", "change-me", "changeme"}):
+            raise ValueError("Set an explicit ADMIN_PASSWORD of at least 12 characters before first startup.")
         db.create_admin(settings.ADMIN_USERNAME, hash_password(settings.ADMIN_PASSWORD),
                         role="super", created_by="seed")
         log.info("Seeded initial super-admin account '%s'.", settings.ADMIN_USERNAME)
@@ -40,7 +45,7 @@ def seed_admin() -> None:
 
 def _client_ip() -> str:
     try:
-        return request.headers.get("X-Forwarded-For", request.remote_addr or "") or ""
+        return request.remote_addr or ""
     except RuntimeError:  # outside a request context (CLI)
         return ""
 
@@ -48,8 +53,13 @@ def _client_ip() -> str:
 def login(username: str, password: str) -> bool:
     admin = db.get_admin_by_username(username)
     if admin and verify_password(admin["password_hash"], password):
+        nonce = secrets.token_urlsafe(32)
+        if not db.create_admin_session(admin["id"], hashlib.sha256(nonce.encode()).hexdigest(),
+                                       admin["password_hash"]):
+            return False
         session.clear()
         session[SESSION_KEY] = admin["id"]
+        session["admin_session"] = nonce
         session["admin_seen"] = time.time()
         # Non-permanent => the cookie is dropped when the browser closes, so the
         # admin must re-enter the password on the next visit.
@@ -64,23 +74,26 @@ def login(username: str, password: str) -> bool:
 
 
 def logout() -> None:
+    nonce = session.get("admin_session")
+    if isinstance(nonce, str):
+        db.revoke_admin_session(hashlib.sha256(nonce.encode()).hexdigest())
     session.pop(SESSION_KEY, None)
     session.pop("admin_seen", None)
+    session.pop("admin_session", None)
 
 
 def current_admin() -> Optional[dict]:
     admin_id = session.get(SESSION_KEY)
-    if admin_id is None:
+    nonce = session.get("admin_session")
+    if type(admin_id) is not int or not isinstance(nonce, str):
         return None
-    # Server-side idle timeout (robust even if the browser restores the cookie).
     timeout = settings.ADMIN_SESSION_MINUTES * 60
-    if timeout > 0:
-        last_seen = float(session.get("admin_seen", 0) or 0)
-        if time.time() - last_seen > timeout:
-            session.pop(SESSION_KEY, None)
-            session.pop("admin_seen", None)
-            return None
-        session["admin_seen"] = time.time()  # refresh on activity
+    if not db.use_admin_session(admin_id, hashlib.sha256(nonce.encode()).hexdigest(), timeout):
+        session.pop(SESSION_KEY, None)
+        session.pop("admin_session", None)
+        session.pop("admin_seen", None)
+        return None
+    session["admin_seen"] = time.time()
     return db.get_admin(int(admin_id))
 
 

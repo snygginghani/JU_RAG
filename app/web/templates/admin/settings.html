@@ -56,7 +56,7 @@
     <form method="post" action="{{ url_for('admin.change_password') }}">
       {{ csrf_field() }}
       <div class="field"><label for="current_password">{{ t('كلمة المرور الحالية', 'Current password') }}</label><input id="current_password" type="password" name="current_password" required autocomplete="current-password"></div>
-      <div class="field"><label for="new_password">{{ t('كلمة المرور الجديدة', 'New password') }}</label><input id="new_password" type="password" name="new_password" minlength="6" required autocomplete="new-password" aria-describedby="password-help"><span class="hint" id="password-help">{{ t('ستة أحرف على الأقل. استخدم كلمة مرور فريدة لهذا الحساب.', 'At least six characters. Use a password unique to this account.') }}</span></div>
+      <div class="field"><label for="new_password">{{ t('كلمة المرور الجديدة', 'New password') }}</label><input id="new_password" type="password" name="new_password" minlength="8" required autocomplete="new-password" aria-describedby="password-help"><span class="hint" id="password-help">{{ t('ثمانية أحرف على الأقل. استخدم كلمة مرور فريدة لهذا الحساب.', 'At least eight characters. Use a password unique to this account.') }}</span></div>
       <button class="btn btn-ghost" type="submit">{{ t('تحديث كلمة المرور', 'Update password') }}</button>
     </form>
   </section>

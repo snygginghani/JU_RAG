@@ -50,7 +50,7 @@ class Config:
 
     # --- Filesystem layout ------------------------------------------------- #
     BASE_DIR: Path = BASE_DIR
-    DATA_DIR: Path = BASE_DIR / "data"
+    DATA_DIR: Path = Path(_str("DATA_DIR", str(BASE_DIR / "data")))
     UPLOAD_DIR: Path = DATA_DIR / "uploads"
     QA_DIR: Path = DATA_DIR / "qa"
     PROCESSED_DIR: Path = DATA_DIR / "processed"   # JSON chunk artifacts
@@ -241,9 +241,9 @@ class Config:
     MONTHLY_BUDGET_USD: float = _float("MONTHLY_BUDGET_USD", 0.0)
 
     # --- Web & auth -------------------------------------------------------- #
-    SECRET_KEY: str = _str("SECRET_KEY", "dev-secret-change-me")
+    SECRET_KEY: str = _str("SECRET_KEY")
     ADMIN_USERNAME: str = _str("ADMIN_USERNAME", "admin")
-    ADMIN_PASSWORD: str = _str("ADMIN_PASSWORD", "admin123")  # seeded once; change it
+    ADMIN_PASSWORD: str = _str("ADMIN_PASSWORD")  # required only for initial bootstrap
     # Admin must re-login when the browser closes; also auto-logout after this many
     # idle minutes. Lower it for stricter re-auth (0 = only browser-close logout).
     ADMIN_SESSION_MINUTES: int = _int("ADMIN_SESSION_MINUTES", 30)

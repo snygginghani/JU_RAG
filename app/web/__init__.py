@@ -6,7 +6,7 @@ import logging
 import os
 from datetime import datetime, timedelta
 
-from flask import Flask, jsonify, url_for
+from flask import Flask, jsonify, request, url_for
 
 from ..config import settings
 from ..core import auth, db
@@ -15,6 +15,9 @@ from .security import SECURITY_HEADERS, csrf_field, generate_csrf
 
 
 def create_app() -> Flask:
+    if (len(settings.SECRET_KEY.strip()) < 32
+            or settings.SECRET_KEY.strip().lower() in {"dev-secret-change-me", "change-me"}):
+        raise ValueError("Set SECRET_KEY to an independently generated value of at least 32 characters.")
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config.update(
         SECRET_KEY=settings.SECRET_KEY,
@@ -56,6 +59,9 @@ def create_app() -> Flask:
     def _security_headers(resp):
         for k, v in SECURITY_HEADERS.items():
             resp.headers.setdefault(k, v)
+        if request.path == "/admin" or request.path.startswith("/admin/"):
+            resp.headers["Cache-Control"] = "private, no-store"
+            resp.headers["Pragma"] = "no-cache"
         return resp
 
     @app.get("/healthz")

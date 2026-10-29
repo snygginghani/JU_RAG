@@ -16,6 +16,7 @@ from ..config import settings
 
 _lock = threading.Lock()
 _hits: dict[str, deque] = defaultdict(deque)
+_bucket_windows: dict[str, int] = {}
 _last_gc = 0.0
 
 
@@ -26,15 +27,16 @@ def _limits() -> list[tuple[int, int]]:
             (settings.RATE_LIMIT_PER_DAY, 86400)]
 
 
-def allow(ip: str) -> bool:
+def allow(ip: str, *, limits: list[tuple[int, int]] | None = None) -> bool:
     """Record a hit for ``ip`` and return False if any window is exceeded."""
     global _last_gc
-    limits = [(n, w) for n, w in _limits() if n > 0]
+    limits = [(n, w) for n, w in (_limits() if limits is None else limits) if n > 0]
     if not limits:
         return True
     now = time.time()
     max_window = max(w for _, w in limits)
     with _lock:
+        _bucket_windows[ip] = max(max_window, _bucket_windows.get(ip, 0))
         dq = _hits[ip]
         cutoff = now - max_window
         while dq and dq[0] < cutoff:
@@ -47,14 +49,15 @@ def allow(ip: str) -> bool:
         # Opportunistic GC so idle IPs don't leak memory.
         if now - _last_gc > 600:
             _last_gc = now
-            for k in [k for k, d in _hits.items() if not d or d[-1] < cutoff]:
+            for k in [k for k, d in _hits.items()
+                      if not d or d[-1] < now - _bucket_windows.get(k, max_window)]:
                 _hits.pop(k, None)
+                _bucket_windows.pop(k, None)
         return True
 
 
 def client_ip() -> str:
     from flask import request
-    fwd = request.headers.get("X-Forwarded-For", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    # ProxyFix normalizes this only when the operator explicitly trusts a proxy.
+    # Never re-parse attacker-controlled raw forwarding headers here.
     return request.remote_addr or "unknown"

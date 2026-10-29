@@ -28,7 +28,10 @@
     <a href="{{ url_for('admin.audit') }}" class="{{ 'active' if ep == 'admin.audit' }}">{{ icon('eye') }}<span>{{ t('سجل النشاط', 'Audit') }}</span></a>
     {% endif %}
     <span class="spacer"></span>
-    <a href="{{ url_for('auth.logout') }}" class="logout" title="{{ t('تسجيل الخروج', 'Sign out') }}">{{ icon('logout') }}<span>{{ t('خروج', 'Sign out') }}</span></a>
+    <form method="post" action="{{ url_for('auth.logout') }}" class="logout-form">
+      {{ csrf_field() }}
+      <button type="submit" class="logout" title="{{ t('تسجيل الخروج', 'Sign out') }}">{{ icon('logout') }}<span>{{ t('خروج', 'Sign out') }}</span></button>
+    </form>
   </nav>
 
   <div class="admin-main">

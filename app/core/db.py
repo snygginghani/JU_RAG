@@ -12,6 +12,7 @@ with Flask's threaded server.
 from __future__ import annotations
 
 import sqlite3
+import time
 from contextlib import contextmanager
 from typing import Any, Iterator, Optional
 
@@ -112,8 +113,16 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT
 );
 
--- Managed list of departments (the super admin curates this; admins are then
--- assigned one of these). Documents inherit their uploader's department.
+-- Revocable administrator authority; raw session nonces remain in signed cookies.
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_hash TEXT PRIMARY KEY,
+    admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+    last_seen REAL NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_owner ON admin_sessions(admin_id);
+
+-- Managed departments; documents inherit their uploader's department.
 CREATE TABLE IF NOT EXISTS departments (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT UNIQUE NOT NULL,
@@ -274,6 +283,36 @@ def delete_admin(admin_id: int) -> None:
 def update_admin_password(admin_id: int, password_hash: str) -> None:
     with get_conn() as c:
         c.execute("UPDATE admins SET password_hash = ? WHERE id = ?", (password_hash, admin_id))
+        c.execute("DELETE FROM admin_sessions WHERE admin_id = ?", (admin_id,))
+
+
+def create_admin_session(admin_id: int, token_hash: str, verified_hash: str) -> bool:
+    now = time.time()
+    with get_conn() as c:
+        c.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (now,))
+        # The predicate and insertion are one write statement, serialized with
+        # password reset + revocation. A stale successful verification cannot
+        # issue new authority after its password was replaced.
+        cur = c.execute("INSERT INTO admin_sessions (token_hash, admin_id, last_seen, expires_at) "
+                        "SELECT ?, id, ?, ? FROM admins WHERE id = ? AND password_hash = ?",
+                        (token_hash, now, now + 7 * 86400, admin_id, verified_hash))
+        return cur.rowcount == 1
+
+
+def use_admin_session(admin_id: int, token_hash: str, idle_seconds: int) -> bool:
+    """Check and refresh revocable authority atomically, using server-side time."""
+    now = time.time()
+    with get_conn() as c:
+        cur = c.execute(
+            "UPDATE admin_sessions SET last_seen = ? WHERE token_hash = ? AND admin_id = ? "
+            "AND expires_at > ? AND (? <= 0 OR last_seen >= ?)",
+            (now, token_hash, admin_id, now, idle_seconds, now - idle_seconds))
+        return cur.rowcount == 1
+
+
+def revoke_admin_session(token_hash: str) -> None:
+    with get_conn() as c:
+        c.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (token_hash,))
 
 
 def update_admin_department(admin_id: int, department: str) -> None:

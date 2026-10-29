@@ -74,6 +74,10 @@ input[type=datetime-local], select, textarea { min-height: 44px; border-color: #
 .rail a.active span { font-weight: 700; }
 .rail a:focus-visible { outline: 2px solid var(--blue-700); box-shadow: none; }
 .rail .logout { color: var(--muted); background: transparent; border-top: 1px solid var(--line); border-radius: 0; }
+.rail .logout-form { margin: 0; }
+.rail button.logout { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; min-height: 46px; border-inline: 0; border-bottom: 0; font: inherit; text-align: start; cursor: pointer; }
+.rail button.logout span { font-size: .88rem; font-weight: 500; }
+.rail button.logout svg { width: 19px; height: 19px; }
 .rail .logout:hover { background: var(--danger-bg); color: var(--danger-700); border-radius: 10px; }
 .topbar { min-height: 76px; height: auto; padding: 14px 32px; gap: 16px; background: #f6f7f8e8; backdrop-filter: blur(20px); border-bottom: 1px solid #e5e9e6; }
 .topbar h1 { font-size: .95rem; font-weight: 600; }
