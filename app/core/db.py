@@ -533,11 +533,13 @@ def mark_log_promoted(log_id: int) -> None:
         c.execute("UPDATE chat_logs SET promoted = 1 WHERE id = ?", (log_id,))
 
 
-def set_feedback(log_id: int, value: int) -> None:
+def set_feedback(log_id: int, value: int, session_token: str) -> bool:
     """Record student feedback on an answer: 1 = like, -1 = dislike, 0 = clear."""
     value = 1 if value > 0 else (-1 if value < 0 else 0)
     with get_conn() as c:
-        c.execute("UPDATE chat_logs SET feedback = ? WHERE id = ?", (value, log_id))
+        cur = c.execute("UPDATE chat_logs SET feedback = ? WHERE id = ? AND session_token = ?",
+                        (value, log_id, session_token))
+        return cur.rowcount == 1
 
 
 # --------------------------------------------------------------------------- #

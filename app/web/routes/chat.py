@@ -126,12 +126,18 @@ def api_reset():
 def api_feedback():
     """Record a like (1) or dislike (-1) on a specific answer."""
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(error="bad request"), 400
+    tok = session.get("chat_token")
+    if not tok:
+        return jsonify(error="not_found"), 404
     try:
         log_id = int(data.get("log_id"))
         value = int(data.get("value"))
     except (TypeError, ValueError):
         return jsonify({"error": "bad request"}), 400
-    db.set_feedback(log_id, value)
+    if not db.set_feedback(log_id, value, tok):
+        return jsonify(error="not_found"), 404
     return jsonify({"ok": True})
 
 
@@ -139,7 +145,11 @@ def api_feedback():
 def api_chat():
     """Blocking, non-streaming answer (fallback for clients without streaming)."""
     data = request.get_json(silent=True) or {}
-    message = (data.get("message") or "").strip()
+    if not isinstance(data, dict) or not isinstance(data.get("message", ""), str):
+        return jsonify(error="invalid message"), 400
+    message = data.get("message", "").strip()
+    if len(message) > 4000:
+        return jsonify(error="message too long"), 413
     if not message:
         return jsonify({"error": "empty message"}), 400
     if not allow(client_ip()):
@@ -157,7 +167,11 @@ def api_chat():
 def api_chat_stream():
     """Server-Sent-Events stream of the answer (consumed via fetch())."""
     data = request.get_json(silent=True) or {}
-    message = (data.get("message") or "").strip()
+    if not isinstance(data, dict) or not isinstance(data.get("message", ""), str):
+        return jsonify(error="invalid message"), 400
+    message = data.get("message", "").strip()
+    if len(message) > 4000:
+        return jsonify(error="message too long"), 413
     use_web = bool(data.get("web_search"))
     style = _answer_style(data)
     rate_ok = allow(client_ip()) if message else True
