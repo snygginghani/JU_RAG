@@ -278,7 +278,8 @@ python -m venv .venv
 
 # 2. Configure (never commit the result)
 Copy-Item .env.example .env
-#   edit .env: set OPENROUTER_API_KEY and a strong ADMIN_PASSWORD
+#   edit .env: set OPENROUTER_API_KEY, a unique SECRET_KEY (32+ characters),
+#   and a strong initial ADMIN_PASSWORD (12+ characters)
 
 # 3. Verify the key + models work
 .\.venv\Scripts\python.exe scripts/verify_api.py
@@ -298,6 +299,27 @@ Open **http://127.0.0.1:5000** for the chat and **/admin** for the panel. The
 first admin is seeded from `ADMIN_USERNAME` / `ADMIN_PASSWORD` as the super
 admin — set a strong password before the first run. Get an OpenRouter key at
 <https://openrouter.ai/keys>.
+
+Startup rejects missing or short session-signing keys. There is no default
+administrator password. Existing administrator accounts are preserved. Admin
+sessions are revocable: logout invalidates that session on the server, and a
+password change or reset invalidates all sessions belonging to that account.
+The first run after adding server-side session records requires administrators
+to sign in again.
+
+Uploads receive unique, exclusively created storage names, and deduplication
+checks department ownership before reusing a document. Retrieval verifies that
+source documents still exist and are active. Promoted answers with old, missing
+document provenance require review and re-promotion before reuse; manually
+authored memory entries are unaffected. Chat input is limited to 4,000 characters.
+DOCX packages are limited to 2,048 parts, 16 MiB per expanded part, 64 MiB in
+total, and 2 million extracted text characters. The direct website-fetch fallback
+rejects redirects, limits decoded HTML to 1 MiB, and keeps at most 128 cached pages.
+
+The bundled HTML sanitizer is DOMPurify 3.4.17, restricted to its HTML profile.
+Its upstream distribution is pinned to the release tag; no runtime CDN is needed.
+`DATA_DIR` can select a separate local storage root. Tests use temporary storage
+and dummy bootstrap credentials established before importing app configuration.
 
 Do not run CLI ingestion against the same Chroma directory while the app is
 running; the store is single-process.
