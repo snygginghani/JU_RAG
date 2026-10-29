@@ -202,7 +202,7 @@ def attachments(entries: list[dict]) -> list[dict]:
 
 
 def sources(entries: list[dict]) -> list[dict]:
-    return [{"type": "form", "form_id": x["id"], "label": x["title_ar"],
+    return [{"type": "form", "form_id": x["id"], "doc_id": x.get("doc_id"), "label": x["title_ar"],
              "url": x.get("source_url", ""),
              "date": x.get("effective_date") or x.get("source_modified_at", "")}
             for x in entries]

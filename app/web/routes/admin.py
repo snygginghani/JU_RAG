@@ -7,7 +7,6 @@ import logging
 import math
 import re
 import threading
-import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +23,7 @@ from ...chatbot import memory_cache, speech, forms
 from ...pipeline.ingest import ingest_file
 from ...pipeline.vectorstore import get_store
 from ..security import csrf_protect
+from ..ratelimit import client_ip
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def _audit(action: str, target: str = "", detail: str = "") -> None:
     """Record an admin action; never let auditing break the action itself."""
     try:
         admin = current_admin() or {}
-        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "") or ""
+        ip = client_ip()
         db.add_audit(admin_id=admin.get("id"), username=admin.get("username", "?"),
                      action=action, target=target[:300], detail=detail[:500], ip=ip)
     except Exception:  # noqa: BLE001
@@ -157,9 +157,19 @@ def dashboard():
 # --------------------------------------------------------------------------- #
 def _background_ingest(path: str, doc_date: str, source_label: str,
                        uploaded_by: str, force: bool = False,
-                       file_type: str = "", display_name: str = "") -> None:
+                       file_type: str = "", display_name: str = "",
+                       allowed_department: str | None = None,
+                       expected_doc_id: int | None = None) -> None:
     with _ingest_lock:
         try:
+            existing = db.get_document_by_hash(file_sha256(Path(path)))
+            if expected_doc_id is not None and (not existing or existing["id"] != expected_doc_id):
+                log.warning("Cancelled ingestion for a removed or replaced document")
+                return
+            if (existing and allowed_department is not None
+                    and existing.get("department") != allowed_department):
+                log.warning("Refused cross-department background ingestion")
+                return
             ingest_file(path, doc_date=doc_date, source_label=source_label,
                         uploaded_by=uploaded_by, force=force,
                         file_type=file_type or None,
@@ -217,8 +227,9 @@ def upload():
     # Empty, punctuation-only, or extension-only stems get a uuid instead.
     if not stem.strip("._-") or stem.lower() in _ALLOWED:
         stem = uuid4().hex[:12]
-    stored = settings.UPLOAD_DIR / f"{int(time.time())}_{stem}.{ext}"
-    file.save(str(stored))
+    stored = settings.UPLOAD_DIR / f"{uuid4().hex}_{stem[:80]}.{ext}"
+    with stored.open("xb") as destination:
+        file.save(destination)
 
     ok, msg, category = _kickoff_ingest(stored, ext, orig_name, doc_date, source_label,
                                         action="upload_document", department=_own_department())
@@ -237,6 +248,9 @@ def _kickoff_ingest(stored: Path, ext: str, orig_name: str, doc_date: str,
     file_type = "qa" if ext == "json" else ext
     file_hash = file_sha256(stored)
     existing = db.get_document_by_hash(file_hash)
+    if existing and not _can_manage(existing):
+        stored.unlink(missing_ok=True)
+        return False, "تعذّرت إضافة المستند. / This document cannot be added under your department.", "error"
     if existing and existing["status"] == "done":
         stored.unlink(missing_ok=True)          # duplicate content; keep original
         return (False,
@@ -246,17 +260,19 @@ def _kickoff_ingest(stored: Path, ext: str, orig_name: str, doc_date: str,
     admin = current_admin() or {}
     label = source_label or Path(orig_name).stem
     if not existing:
-        db.add_document(
+        doc_id = db.add_document(
             filename=orig_name, stored_path=str(stored), file_hash=file_hash,
             file_type=file_type, source_label=label,
             doc_date=to_iso(doc_date) or now_iso(),
             uploaded_by=admin.get("username", "admin"), status="pending",
             department=department,
         )
+    else:
+        doc_id = existing["id"]
     threading.Thread(
         target=_background_ingest,
         args=(str(stored), doc_date, label, admin.get("username", "admin"),
-              bool(existing), file_type, orig_name),
+              bool(existing), file_type, orig_name, None if is_super() else department, doc_id),
         daemon=True,
     ).start()
     _audit(action, target=orig_name,
@@ -286,8 +302,9 @@ def paste_text():
         return redirect(url_for("admin.documents"))
 
     stem = secure_filename(title) or uuid4().hex[:12]
-    stored = settings.UPLOAD_DIR / f"{int(time.time())}_{stem}.txt"
-    stored.write_text(body, encoding="utf-8")
+    stored = settings.UPLOAD_DIR / f"{uuid4().hex}_{stem[:80]}.txt"
+    with stored.open("x", encoding="utf-8") as destination:
+        destination.write(body)
 
     orig_name = title if title.lower().endswith(".txt") else f"{title}.txt"
     ok, msg, category = _kickoff_ingest(stored, "txt", orig_name, doc_date,
@@ -335,7 +352,8 @@ def reingest(doc_id: int):
         target=_background_ingest,
         args=(doc["stored_path"], doc["doc_date"], doc.get("source_label") or "",
               admin.get("username", "admin"), True,
-              doc.get("file_type") or "", doc.get("filename") or ""),
+              doc.get("file_type") or "", doc.get("filename") or "",
+              None if is_super() else _own_department(), doc_id),
         daemon=True,
     ).start()
     _audit("reingest_document", target=doc["filename"], detail=f"#{doc_id}")
@@ -353,15 +371,24 @@ def delete_document(doc_id: int):
     if not _can_manage(doc):
         flash("لا تملك صلاحية إدارة مستندات هذا القسم.", "error")
         return redirect(url_for("admin.documents"))
-    try:
-        get_store().delete_doc(doc_id)
-    except Exception:  # noqa: BLE001
-        log.exception("Vector deletion failed for doc %s", doc_id)
-    # Best-effort cleanup of files.
-    for p in settings.PROCESSED_DIR.glob(f"{doc_id}_*.json"):
-        p.unlink(missing_ok=True)
-    Path(doc["stored_path"]).unlink(missing_ok=True)
-    db.delete_document(doc_id)
+    with _ingest_lock:
+        doc = db.get_document(doc_id)
+        if not doc or not _can_manage(doc):
+            flash("تعذّر حذف المستند. / Document is unavailable or no longer belongs to your department.", "error")
+            return redirect(url_for("admin.documents"))
+        # Keep an inactive authoritative row if cleanup fails; never report a
+        # deletion as successful while its vectors can still be retrieved.
+        db.set_document_active(doc_id, False)
+        try:
+            get_store().delete_doc(doc_id)
+            for p in settings.PROCESSED_DIR.glob(f"{doc_id}_*.json"):
+                p.unlink(missing_ok=True)
+            Path(doc["stored_path"]).unlink(missing_ok=True)
+            db.delete_document(doc_id)
+        except Exception:  # noqa: BLE001
+            log.exception("Document cleanup failed for doc %s", doc_id)
+            flash("تم تعطيل المستند؛ تعذّر إكمال الحذف. حاول مجددًا. / Document disabled; cleanup failed. Retry deletion.", "error")
+            return redirect(url_for("admin.documents"))
     _audit("delete_document", target=doc["filename"],
            detail=f"#{doc_id} | {doc.get('chunk_count', 0)} سجل")
     flash(f"تم حذف «{doc['filename']}» ومتجهاته.", "success")
@@ -402,7 +429,7 @@ def promote(log_id: int):
     except Exception as exc:  # noqa: BLE001
         log.exception("Promote failed")
         flash(f"تعذّر الحفظ في الذاكرة: {exc}", "error")
-    return redirect(request.referrer or url_for("admin.logs"))
+    return redirect(url_for("admin.logs"))
 
 
 # --------------------------------------------------------------------------- #

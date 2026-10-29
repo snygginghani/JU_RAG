@@ -72,6 +72,7 @@ def _prep_mocks(monkeypatch):
     monkeypatch.setattr(rag.db, "session_message_count", lambda t: 0)
     monkeypatch.setattr(rag, "_monthly_budget", lambda: 0.0)
     monkeypatch.setattr(rag.db, "inactive_doc_ids", lambda: set())
+    monkeypatch.setattr(rag.db, "eligible_doc_ids", lambda: {2, 9})
 
 
 def _store_returning(hits):
@@ -94,11 +95,12 @@ def test_matched_form_retrieval_reuses_embedding_and_prioritizes_approved_docume
     class Store:
         def search(self, embedding, **kwargs):
             queries.append(kwargs)
-            return [focused] if kwargs.get("where") else [other, focused]
+            return [focused] if "$and" in kwargs.get("where", {}) else [other, focused]
     monkeypatch.setattr(rag, "get_store", lambda: Store())
     prepared = rag._prepare("specific application", "test-form-retrieval", use_web=False)
     assert len(embeddings) == 1
-    assert queries[1]["where"] == {"doc_id":{"$in":[9]}}
+    assert queries[0]["where"] == {"doc_id":{"$in":[2,9]}}
+    assert queries[1]["where"] == {"$and":[{"doc_id":{"$in":[2,9]}}, {"doc_id":{"$in":[9]}}]}
     assert [hit["id"] for hit in prepared["hits"]] == ["specific", "other"]
 
 

@@ -177,6 +177,7 @@ def _sources_from_hits(hits: list[dict]) -> list[dict]:
     for h in hits:
         m = h.get("metadata", {}) or {}
         out.append({
+            "doc_id": m.get("doc_id"),
             "label": m.get("source_label") or m.get("filename") or "Knowledge base",
             "date": (m.get("doc_date") or "")[:10],
             "page": m.get("page_start"),
@@ -335,16 +336,22 @@ def _prepare(question: str, session_token: str, use_web: bool = False,
     # 5) Retrieve context and assemble the prompt. Deactivated documents are
     #    excluded — to the bot they are as good as deleted.
     excluded_docs = db.inactive_doc_ids() | forms.excluded_doc_ids(search_q)
-    hits = get_store().search(query_embedding, exclude_doc_ids=excluded_docs)
-    if matched_forms:
+    eligible = db.eligible_doc_ids() - excluded_docs
+    live_scope = {"doc_id": {"$in": sorted(eligible)}}
+    hits = (get_store().search(query_embedding, where=live_scope, exclude_doc_ids=excluded_docs)
+            if eligible else [])
+    if matched_forms and eligible:
         # Blank forms share many fields. Retrieve from the lexically approved
         # documents as well, so generic fields from another form cannot crowd
         # the relevant procedure out of the candidate set. Reuse the embedding.
         focused = get_store().search(
-            query_embedding, where={"doc_id": {"$in": [int(x["doc_id"]) for x in matched_forms]}},
+            query_embedding, where={"$and": [live_scope,
+                {"doc_id": {"$in": [int(x["doc_id"]) for x in matched_forms]}}]},
             top_k=6, recency_weight=0, exclude_doc_ids=excluded_docs)
         focused_ids = {hit["id"] for hit in focused}
         hits = (focused + [hit for hit in hits if hit["id"] not in focused_ids])[:max(10, settings.TOP_K)]
+
+    hits = [hit for hit in hits if (hit.get("metadata") or {}).get("doc_id") in eligible]
 
     # Web search modes:
     #   web_on   = student toggled "Search site" -> answer with the search agent.

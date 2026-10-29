@@ -42,7 +42,33 @@ def _result(row: dict, match: str, similarity: float) -> dict:
 def lookup_exact(question: str) -> Optional[dict]:
     """Free exact-match lookup on the normalized question."""
     row = db.find_memory_exact(normalize_text(question))
-    return _result(row, "exact", 1.0) if row else None
+    return _result(row, "exact", 1.0) if row and _sources_eligible(row) else None
+
+
+def _sources_eligible(row: dict) -> bool:
+    """A curated copy must obey the current lifecycle of every source."""
+    try:
+        sources = json.loads(row.get("sources_json") or "[]")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(sources, list):
+        return False
+    if not sources:
+        # Manually authored answers have no document dependency. Older promoted
+        # answers with lost provenance must be reviewed/re-promoted first.
+        return not row.get("source_log_id")
+    for source in sources:
+        if not isinstance(source, dict):
+            return False
+        if source.get("type") == "web" and source.get("url"):
+            continue
+        doc_id = source.get("doc_id")
+        if type(doc_id) is not int:
+            return False
+        doc = db.get_document(doc_id)
+        if not doc or not doc.get("active") or doc.get("status") != "done":
+            return False
+    return True
 
 
 # Filler words ignored when comparing question content. Embeddings score
@@ -106,7 +132,7 @@ def lookup_semantic(question: str, query_embedding: list[float]) -> Optional[dic
     if top["similarity"] < settings.MEMORY_SIM_THRESHOLD:
         return None
     row = db.get_memory_by_vector(top["id"])
-    if not row:
+    if not row or not _sources_eligible(row):
         return None
     if not _lexically_equivalent(question, row["question"]):
         log.info("Memory semantic hit rejected by lexical guard: %r vs cached %r "

@@ -164,6 +164,24 @@ def _headers_footers(doc) -> list[str]:
     return out
 
 
+_DOCX_MEMBER_BYTES = 16 * 1024 * 1024
+_DOCX_TOTAL_BYTES = 64 * 1024 * 1024
+_DOCX_MAX_MEMBERS = 2048
+_DOCX_TEXT_CHARS = 2_000_000
+
+
+def _check_docx_package(path: Path) -> None:
+    """Check expansion budgets before python-docx loads any package XML."""
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        if len(entries) > _DOCX_MAX_MEMBERS:
+            raise ValueError("Word package contains too many parts.")
+        if (len({entry.filename for entry in entries}) != len(entries)
+                or any(entry.flag_bits & 1 or entry.file_size > _DOCX_MEMBER_BYTES for entry in entries)
+                or sum(entry.file_size for entry in entries) > _DOCX_TOTAL_BYTES):
+            raise ValueError("Word package exceeds safe expansion limits or contains duplicate/encrypted parts.")
+
+
 def _notes_text(path: Path) -> list[str]:
     """Footnote/endnote text, read straight from the package parts."""
     out: list[str] = []
@@ -173,7 +191,11 @@ def _notes_text(path: Path) -> list[str]:
             for name in ("word/footnotes.xml", "word/endnotes.xml"):
                 if name not in members:
                     continue
-                xml = z.read(name).decode("utf-8", "replace")
+                with z.open(name) as member:
+                    raw = member.read(_DOCX_MEMBER_BYTES + 1)
+                if len(raw) > _DOCX_MEMBER_BYTES:
+                    raise ValueError("Word notes exceed the safe expansion limit.")
+                xml = raw.decode("utf-8", "replace")
                 # Pull visible text; skip separator/continuation notes.
                 for chunk in re.findall(r"<w:t[^>]*>(.*?)</w:t>", xml, flags=re.S):
                     chunk = chunk.strip()
@@ -193,6 +215,7 @@ def extract_docx(path: str | Path) -> ExtractedDoc:
             "Please re-save it as .docx in Word (File → Save As → Word Document) "
             "and upload again."
         )
+    _check_docx_package(path)
     try:
         doc = DocxDocument(str(path))
     except Exception as exc:  # noqa: BLE001 - surface a clean, actionable message
@@ -211,6 +234,8 @@ def extract_docx(path: str | Path) -> ExtractedDoc:
             parts.append(e)
 
     text = _clean("\n\n".join(parts))
+    if len(text) > _DOCX_TEXT_CHARS:
+        raise ValueError("Word text exceeds the safe extraction limit.")
     if not text.strip():
         raise ValueError("No readable text found in the Word file.")
     pages = [Page(page=None, text=text)]

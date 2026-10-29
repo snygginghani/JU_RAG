@@ -417,6 +417,13 @@ def inactive_doc_ids() -> set[int]:
                 c.execute("SELECT id FROM documents WHERE active = 0").fetchall()}
 
 
+def eligible_doc_ids() -> set[int]:
+    """Authority for retrieval, including rejection of orphaned vectors."""
+    with get_conn() as c:
+        return {int(r["id"]) for r in c.execute(
+            "SELECT id FROM documents WHERE active = 1 AND status = 'done'").fetchall()}
+
+
 def update_document(doc_id: int, **fields: Any) -> None:
     if not fields:
         return
